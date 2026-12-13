@@ -1,0 +1,20 @@
+title = "My Wardrobe Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allowlist synthetic test fixtures and documented placeholder templates only"
+paths = [
+  '''^\.env\.example$''',
+  '''^apps/mobile/ios/Flutter/GoogleOAuth\.xcconfig\.example$''',
+  '''^apps/api/tests/''',
+  '''^apps/mobile/test/''',
+  '''^packages/api-contracts/src/contracts\.test\.ts$''',
+]
+regexes = [
+  '''ci-test-session-secret-key-at-least-32-chars-long''',
+  '''wardrobe_test_password''',
+  '''wardrobe_dev_password''',
+  '''wardrobe_minio_secret''',
+]

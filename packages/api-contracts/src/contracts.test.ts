@@ -10,7 +10,7 @@ import {
 
 test('GoogleSignInRequestSchema validates valid token and rejects short token', () => {
   const valid = GoogleSignInRequestSchema.safeParse({
-    idToken: 'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.valid.signature',
+    idToken: 'synthetic-google-id-token-for-schema-validation-0001',
     deviceId: 'device-123',
     platform: 'android',
   });
