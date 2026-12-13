@@ -1,0 +1,26 @@
+{
+  "name": "my-wardrobe-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "My Wardrobe — Offline-first wardrobe management platform (Flutter + Fastify TypeScript)",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=20.11.0"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "dev:api": "pnpm --filter @my-wardrobe/api dev",
+    "start:api": "pnpm --filter @my-wardrobe/api start",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "format": "prettier --write \"apps/api/**/*.{ts,json,md}\" \"packages/**/*.{ts,json,md}\" \"infrastructure/**/*.{yml,yaml}\" \"docs/**/*.md\"",
+    "format:check": "prettier --check \"apps/api/**/*.{ts,json,md}\" \"packages/**/*.{ts,json,md}\"",
+    "db:migrate": "pnpm --filter @my-wardrobe/api db:migrate",
+    "db:migrate:status": "pnpm --filter @my-wardrobe/api db:migrate:status"
+  },
+  "devDependencies": {
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.3"
+  }
+}

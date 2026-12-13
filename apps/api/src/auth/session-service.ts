@@ -1,0 +1,253 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { SignJWT, jwtVerify } from 'jose';
+import type { AuthSessionResponse, AuthUser } from '@my-wardrobe/api-contracts';
+import type { AppConfig } from '../config/env.js';
+import { AppError } from '../errors/app-error.js';
+import type { VerifiedGoogleIdentity } from './google-token-verifier.js';
+
+export interface SessionPrincipal {
+  userId: string;
+  email: string;
+  sessionId: string;
+}
+
+export interface StoredSessionRecord {
+  id: string;
+  userId: string;
+  refreshTokenHash: string;
+  deviceId: string | null;
+  platform: string | null;
+  expiresAt: Date;
+  revokedAt: Date | null;
+}
+
+export interface AuthRepository {
+  upsertUserFromGoogle(identity: VerifiedGoogleIdentity): Promise<AuthUser>;
+  findUserById(userId: string): Promise<AuthUser | null>;
+  createSession(record: StoredSessionRecord): Promise<void>;
+  findActiveSessionByRefreshHash(refreshTokenHash: string): Promise<StoredSessionRecord | null>;
+  isSessionActive(sessionId: string): Promise<boolean>;
+  revokeSessionByRefreshHash(refreshTokenHash: string): Promise<void>;
+  revokeSessionById(sessionId: string): Promise<void>;
+}
+
+export class InMemoryAuthRepository implements AuthRepository {
+  private readonly usersById = new Map<string, AuthUser>();
+  private readonly userIdBySubject = new Map<string, string>();
+  private readonly sessionsByHash = new Map<string, StoredSessionRecord>();
+
+  async upsertUserFromGoogle(identity: VerifiedGoogleIdentity): Promise<AuthUser> {
+    const now = new Date().toISOString();
+    const existingId = this.userIdBySubject.get(identity.subject);
+    if (existingId) {
+      const current = this.usersById.get(existingId)!;
+      const updated: AuthUser = {
+        ...current,
+        email: identity.email,
+        emailVerified: identity.emailVerified,
+        displayName: identity.displayName,
+        avatarUrl: identity.avatarUrl,
+        updatedAt: now,
+      };
+      this.usersById.set(existingId, updated);
+      return updated;
+    }
+
+    const created: AuthUser = {
+      id: randomUUID(),
+      googleSubject: identity.subject,
+      email: identity.email,
+      emailVerified: identity.emailVerified,
+      displayName: identity.displayName,
+      avatarUrl: identity.avatarUrl,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.usersById.set(created.id, created);
+    this.userIdBySubject.set(created.googleSubject, created.id);
+    return created;
+  }
+
+  async findUserById(userId: string): Promise<AuthUser | null> {
+    return this.usersById.get(userId) ?? null;
+  }
+
+  async createSession(record: StoredSessionRecord): Promise<void> {
+    this.sessionsByHash.set(record.refreshTokenHash, record);
+  }
+
+  async findActiveSessionByRefreshHash(
+    refreshTokenHash: string,
+  ): Promise<StoredSessionRecord | null> {
+    const rec = this.sessionsByHash.get(refreshTokenHash);
+    if (!rec || rec.revokedAt !== null || rec.expiresAt.getTime() <= Date.now()) {
+      return null;
+    }
+    return rec;
+  }
+
+  async isSessionActive(sessionId: string): Promise<boolean> {
+    const now = Date.now();
+    for (const rec of this.sessionsByHash.values()) {
+      if (rec.id === sessionId) {
+        return rec.revokedAt === null && rec.expiresAt.getTime() > now;
+      }
+    }
+    return false;
+  }
+
+  async revokeSessionByRefreshHash(refreshTokenHash: string): Promise<void> {
+    const rec = this.sessionsByHash.get(refreshTokenHash);
+    if (rec) {
+      rec.revokedAt = new Date();
+    }
+  }
+
+  async revokeSessionById(sessionId: string): Promise<void> {
+    for (const rec of this.sessionsByHash.values()) {
+      if (rec.id === sessionId) {
+        rec.revokedAt = new Date();
+      }
+    }
+  }
+}
+
+export function hashRefreshToken(token: string): string {
+  return createHash('sha256').update(token, 'utf8').digest('hex');
+}
+
+export class SessionService {
+  private readonly secretKey: Uint8Array;
+  private readonly accessTtlSeconds: number;
+  private readonly refreshTtlSeconds: number;
+  private readonly issuer: string;
+  private readonly audience: string;
+
+  constructor(
+    config: Pick<
+      AppConfig,
+      | 'SESSION_JWT_SECRET'
+      | 'SESSION_ACCESS_TTL_SECONDS'
+      | 'SESSION_REFRESH_TTL_SECONDS'
+      | 'SESSION_ISSUER'
+      | 'SESSION_AUDIENCE'
+    >,
+    private readonly repository: AuthRepository,
+  ) {
+    this.secretKey = new TextEncoder().encode(config.SESSION_JWT_SECRET);
+    this.accessTtlSeconds = config.SESSION_ACCESS_TTL_SECONDS;
+    this.refreshTtlSeconds = config.SESSION_REFRESH_TTL_SECONDS;
+    this.issuer = config.SESSION_ISSUER;
+    this.audience = config.SESSION_AUDIENCE;
+  }
+
+  async issueSessionForGoogleIdentity(
+    identity: VerifiedGoogleIdentity,
+    meta?: { deviceId?: string; platform?: string },
+  ): Promise<AuthSessionResponse> {
+    const user = await this.repository.upsertUserFromGoogle(identity);
+    return this.createSessionForUser(user, meta);
+  }
+
+  async createSessionForUser(
+    user: AuthUser,
+    meta?: { deviceId?: string; platform?: string },
+  ): Promise<AuthSessionResponse> {
+    const sessionId = randomUUID();
+    const refreshToken = randomBytes(48).toString('base64url');
+    const refreshExpiresAt = new Date(Date.now() + this.refreshTtlSeconds * 1000);
+
+    await this.repository.createSession({
+      id: sessionId,
+      userId: user.id,
+      refreshTokenHash: hashRefreshToken(refreshToken),
+      deviceId: meta?.deviceId ?? null,
+      platform: meta?.platform ?? null,
+      expiresAt: refreshExpiresAt,
+      revokedAt: null,
+    });
+
+    const accessExpiresAt = new Date(Date.now() + this.accessTtlSeconds * 1000);
+    const accessToken = await new SignJWT({
+      email: user.email,
+      sid: sessionId,
+    })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setSubject(user.id)
+      .setIssuer(this.issuer)
+      .setAudience(this.audience)
+      .setIssuedAt()
+      .setExpirationTime(`${this.accessTtlSeconds}s`)
+      .sign(this.secretKey);
+
+    return {
+      user,
+      session: {
+        tokenType: 'Bearer',
+        accessToken,
+        refreshToken,
+        expiresInSeconds: this.accessTtlSeconds,
+        expiresAt: accessExpiresAt.toISOString(),
+      },
+    };
+  }
+
+  async verifyAccessToken(token: string): Promise<SessionPrincipal> {
+    try {
+      const { payload } = await jwtVerify(token, this.secretKey, {
+        issuer: this.issuer,
+        audience: this.audience,
+      });
+
+      if (!payload.sub || typeof payload.email !== 'string' || typeof payload.sid !== 'string') {
+        throw AppError.unauthorized('Session token is missing required claims');
+      }
+
+      const active = await this.repository.isSessionActive(payload.sid);
+      if (!active) {
+        throw AppError.unauthorized('Session has been revoked or expired');
+      }
+
+      return {
+        userId: payload.sub,
+        email: payload.email,
+        sessionId: payload.sid,
+      };
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      throw AppError.unauthorized('Invalid or expired session token');
+    }
+  }
+
+  async refreshSession(refreshToken: string): Promise<AuthSessionResponse> {
+    const hash = hashRefreshToken(refreshToken);
+    const existing = await this.repository.findActiveSessionByRefreshHash(hash);
+    if (!existing) {
+      throw AppError.unauthorized('Invalid or expired refresh token');
+    }
+
+    const user = await this.repository.findUserById(existing.userId);
+    if (!user) {
+      throw AppError.unauthorized('Account no longer exists');
+    }
+
+    await this.repository.revokeSessionByRefreshHash(hash);
+    return this.createSessionForUser(user, {
+      deviceId: existing.deviceId ?? undefined,
+      platform: existing.platform ?? undefined,
+    });
+  }
+
+  async logout(params: { sessionId?: string; refreshToken?: string }): Promise<void> {
+    if (params.refreshToken) {
+      await this.repository.revokeSessionByRefreshHash(hashRefreshToken(params.refreshToken));
+    }
+    if (params.sessionId) {
+      await this.repository.revokeSessionById(params.sessionId);
+    }
+  }
+
+  async getUserById(userId: string): Promise<AuthUser | null> {
+    return this.repository.findUserById(userId);
+  }
+}

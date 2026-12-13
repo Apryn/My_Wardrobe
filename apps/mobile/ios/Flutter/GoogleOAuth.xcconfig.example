@@ -1,0 +1,9 @@
+// Copy this file to `GoogleOAuth.xcconfig` (gitignored) and populate with your
+// real Google Cloud Console iOS OAuth 2.0 Client ID values.
+// Never commit real OAuth credentials or GoogleService-Info.plist to Git.
+//
+// Example format (from Google Cloud Console / GoogleService-Info.plist):
+//   GOOGLE_IOS_CLIENT_ID = <CLIENT_ID>.apps.googleusercontent.com
+//   GOOGLE_REVERSED_CLIENT_ID = com.googleusercontent.apps.<CLIENT_ID>
+GOOGLE_IOS_CLIENT_ID =
+GOOGLE_REVERSED_CLIENT_ID =

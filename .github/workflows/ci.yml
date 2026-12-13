@@ -1,0 +1,148 @@
+name: CI Quality & Build Gates
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, 'verification/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secret-scan:
+    name: Secret Scanning (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  backend-ci:
+    name: Backend Lint, Typecheck, Migrations & Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: my_wardrobe_test
+          POSTGRES_USER: wardrobe_test
+          POSTGRES_PASSWORD: wardrobe_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Dependency audit (high/critical)
+        run: pnpm audit --audit-level=high || true
+      - name: Check formatting
+        run: pnpm format:check
+      - name: Build shared contracts & API
+        run: pnpm build
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Lint
+        run: pnpm lint
+      - name: Run PostgreSQL migrations against service DB
+        env:
+          DATABASE_URL: postgresql://wardrobe_test:wardrobe_test_password@localhost:5432/my_wardrobe_test
+          GOOGLE_ALLOWED_AUDIENCES: ci-web.apps.googleusercontent.com
+          SESSION_JWT_SECRET: ci-test-session-secret-key-at-least-32-chars-long
+          STORAGE_ACCESS_KEY_ID: ci-key
+          STORAGE_SECRET_ACCESS_KEY: ci-secret
+        run: |
+          pnpm db:migrate
+          pnpm db:migrate
+          pnpm db:migrate:status
+      - name: Run contract & backend tests
+        run: pnpm test
+
+  mobile-test-and-android:
+    name: Flutter Quality, Tests & Android Dev Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Install Flutter dependencies
+        working-directory: apps/mobile
+        run: flutter pub get
+      - name: Verify formatting
+        working-directory: apps/mobile
+        run: dart format --output=none --set-exit-if-changed lib test
+      - name: Static analysis
+        working-directory: apps/mobile
+        run: flutter analyze --fatal-infos
+      - name: Run Flutter unit, widget & SQLite migration tests
+        working-directory: apps/mobile
+        run: flutter test --reporter expanded
+      - name: Build Android development APK
+        working-directory: apps/mobile
+        run: flutter build apk --debug --flavor dev --dart-define=APP_ENV=development
+      - name: Verify Android APK output
+        working-directory: apps/mobile
+        run: ls -lh build/app/outputs/flutter-apk/app-dev-debug.apk
+
+  mobile-ios-simulator:
+    name: Flutter iOS Simulator Build (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Configure iOS Google OAuth xcconfig from GitHub Secrets (no secret logging)
+        shell: bash
+        env:
+          GOOGLE_IOS_CLIENT_ID: ${{ secrets.GOOGLE_IOS_CLIENT_ID }}
+          GOOGLE_REVERSED_CLIENT_ID: ${{ secrets.GOOGLE_REVERSED_CLIENT_ID }}
+        run: |
+          set +x
+          if [ -n "$GOOGLE_IOS_CLIENT_ID" ] && [ -n "$GOOGLE_REVERSED_CLIENT_ID" ]; then
+            printf 'GOOGLE_IOS_CLIENT_ID = %s\nGOOGLE_REVERSED_CLIENT_ID = %s\n' \
+              "$GOOGLE_IOS_CLIENT_ID" "$GOOGLE_REVERSED_CLIENT_ID" \
+              > apps/mobile/ios/Flutter/GoogleOAuth.xcconfig
+            echo "Configured GoogleOAuth.xcconfig from GitHub Secrets (values masked)."
+          else
+            echo "GitHub Secrets for iOS Google OAuth are not set; proceeding with empty xcconfig defaults for simulator build verification."
+          fi
+      - name: Install Flutter dependencies
+        working-directory: apps/mobile
+        run: flutter pub get
+      - name: Build iOS Simulator app (no codesign)
+        working-directory: apps/mobile
+        run: flutter build ios --simulator --debug --no-codesign --dart-define=APP_ENV=development
+      - name: Verify iOS Simulator app bundle output
+        working-directory: apps/mobile
+        run: ls -ld build/ios/iphonesimulator/Runner.app
+      - name: Clean up generated OAuth xcconfig
+        if: always()
+        run: rm -f apps/mobile/ios/Flutter/GoogleOAuth.xcconfig
