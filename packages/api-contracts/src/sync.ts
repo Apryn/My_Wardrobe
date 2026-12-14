@@ -7,6 +7,14 @@ export const SyncEntityTypeSchema = z.enum([
   'color',
   'clothing_item',
   'media',
+  'outfit',
+  'outfit_item',
+  'outfit_log',
+  'avatar_profile',
+  'packing_list',
+  'packing_item',
+  'clothing_movement',
+  'user_preferences',
 ]);
 export type SyncEntityType = z.infer<typeof SyncEntityTypeSchema>;
 

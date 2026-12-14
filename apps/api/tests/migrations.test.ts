@@ -14,18 +14,20 @@ test('PostgreSQL migrations apply cleanly and are repeatable/idempotent', async 
 
   try {
     const firstRun = await runMigrations(db, migrationsDir);
-    assert.equal(firstRun.applied.length, 1);
+    assert.equal(firstRun.applied.length, 2);
     assert.equal(firstRun.applied[0], '0001_initial_schema.sql');
+    assert.equal(firstRun.applied[1], '0002_full_wardrobe_domain.sql');
     assert.equal(firstRun.skipped.length, 0);
 
     // Repeat run must skip already-applied migrations without error
     const secondRun = await runMigrations(db, migrationsDir);
     assert.equal(secondRun.applied.length, 0);
-    assert.equal(secondRun.skipped.length, 1);
+    assert.equal(secondRun.skipped.length, 2);
 
     const applied = await getAppliedMigrations(db);
-    assert.equal(applied.length, 1);
+    assert.equal(applied.length, 2);
     assert.equal(applied[0]?.version, '0001');
+    assert.equal(applied[1]?.version, '0002');
 
     // Verify key tables exist and work via PostgresAuthRepository
     const repo = new PostgresAuthRepository(db);
@@ -59,6 +61,74 @@ test('PostgreSQL migrations apply cleanly and are repeatable/idempotent', async 
     assert.equal(await repo.isSessionActive(sessionId), true);
     await repo.revokeSessionById(sessionId);
     assert.equal(await repo.isSessionActive(sessionId), false);
+
+    // Verify DEFECT-C2 composite ownership FKs reject cross-user references at PostgreSQL layer
+    const userB = await repo.upsertUserFromGoogle({
+      subject: 'google-sub-002',
+      email: 'other@example.com',
+      emailVerified: true,
+      displayName: 'Other User',
+      avatarUrl: null,
+      audience: 'dev-web-client.apps.googleusercontent.com',
+      issuer: 'https://accounts.google.com',
+      expiresAtSeconds: Math.floor(Date.now() / 1000) + 3600,
+    });
+
+    const locUserB = '550e8400-e29b-41d4-a716-446655449001';
+    const itemUserA = '550e8400-e29b-41d4-a716-446655449002';
+    const itemUserB = '550e8400-e29b-41d4-a716-446655449003';
+    const outfitUserA = '550e8400-e29b-41d4-a716-446655449004';
+    const packingUserA = '550e8400-e29b-41d4-a716-446655449005';
+
+    await db.query('INSERT INTO locations (id, user_id, name) VALUES ($1, $2, $3)', [
+      locUserB,
+      userB.id,
+      'User B Mess',
+    ]);
+    await db.query('INSERT INTO clothing_items (id, user_id, name) VALUES ($1, $2, $3)', [
+      itemUserA,
+      user.id,
+      'User A Tee',
+    ]);
+    await db.query('INSERT INTO clothing_items (id, user_id, name) VALUES ($1, $2, $3)', [
+      itemUserB,
+      userB.id,
+      'User B Jacket',
+    ]);
+    await db.query('INSERT INTO outfits (id, user_id, name) VALUES ($1, $2, $3)', [
+      outfitUserA,
+      user.id,
+      'User A Outfit',
+    ]);
+    await db.query('INSERT INTO packing_lists (id, user_id, name) VALUES ($1, $2, $3)', [
+      packingUserA,
+      user.id,
+      'User A Trip',
+    ]);
+
+    // Cross-user location reference in clothing_items MUST fail composite FK
+    await assert.rejects(() =>
+      db.query(
+        'INSERT INTO clothing_items (id, user_id, name, location_id) VALUES ($1, $2, $3, $4)',
+        ['550e8400-e29b-41d4-a716-446655449099', user.id, 'Cross-Tenant Item', locUserB],
+      ),
+    );
+
+    // Cross-user clothing_item reference in outfit_items MUST fail composite FK
+    await assert.rejects(() =>
+      db.query(
+        'INSERT INTO outfit_items (id, user_id, outfit_id, clothing_item_id) VALUES ($1, $2, $3, $4)',
+        ['550e8400-e29b-41d4-a716-446655449098', user.id, outfitUserA, itemUserB],
+      ),
+    );
+
+    // Cross-user clothing_item reference in packing_items MUST fail composite FK
+    await assert.rejects(() =>
+      db.query(
+        'INSERT INTO packing_items (id, user_id, packing_list_id, clothing_item_id) VALUES ($1, $2, $3, $4)',
+        ['550e8400-e29b-41d4-a716-446655449097', user.id, packingUserA, itemUserB],
+      ),
+    );
   } finally {
     await db.close();
   }

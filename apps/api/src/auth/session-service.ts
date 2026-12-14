@@ -24,11 +24,18 @@ export interface StoredSessionRecord {
 export interface AuthRepository {
   upsertUserFromGoogle(identity: VerifiedGoogleIdentity): Promise<AuthUser>;
   findUserById(userId: string): Promise<AuthUser | null>;
+  updateUserProfile(
+    userId: string,
+    patch: { displayName?: string; avatarUrl?: string | null },
+  ): Promise<AuthUser | null>;
+  softDeleteUser(userId: string): Promise<void>;
   createSession(record: StoredSessionRecord): Promise<void>;
   findActiveSessionByRefreshHash(refreshTokenHash: string): Promise<StoredSessionRecord | null>;
   isSessionActive(sessionId: string): Promise<boolean>;
+  listActiveSessionsForUser(userId: string): Promise<StoredSessionRecord[]>;
   revokeSessionByRefreshHash(refreshTokenHash: string): Promise<void>;
   revokeSessionById(sessionId: string): Promise<void>;
+  revokeAllSessionsForUser(userId: string): Promise<void>;
 }
 
 export class InMemoryAuthRepository implements AuthRepository {
@@ -72,6 +79,31 @@ export class InMemoryAuthRepository implements AuthRepository {
     return this.usersById.get(userId) ?? null;
   }
 
+  async updateUserProfile(
+    userId: string,
+    patch: { displayName?: string; avatarUrl?: string | null },
+  ): Promise<AuthUser | null> {
+    const existing = this.usersById.get(userId);
+    if (!existing) return null;
+    const updated: AuthUser = {
+      ...existing,
+      displayName: patch.displayName !== undefined ? patch.displayName : existing.displayName,
+      avatarUrl: patch.avatarUrl !== undefined ? patch.avatarUrl : existing.avatarUrl,
+      updatedAt: new Date().toISOString(),
+    };
+    this.usersById.set(userId, updated);
+    return updated;
+  }
+
+  async softDeleteUser(userId: string): Promise<void> {
+    const existing = this.usersById.get(userId);
+    if (existing) {
+      this.userIdBySubject.delete(existing.googleSubject);
+      this.usersById.delete(userId);
+    }
+    await this.revokeAllSessionsForUser(userId);
+  }
+
   async createSession(record: StoredSessionRecord): Promise<void> {
     this.sessionsByHash.set(record.refreshTokenHash, record);
   }
@@ -96,6 +128,13 @@ export class InMemoryAuthRepository implements AuthRepository {
     return false;
   }
 
+  async listActiveSessionsForUser(userId: string): Promise<StoredSessionRecord[]> {
+    const now = Date.now();
+    return [...this.sessionsByHash.values()].filter(
+      (s) => s.userId === userId && s.revokedAt === null && s.expiresAt.getTime() > now,
+    );
+  }
+
   async revokeSessionByRefreshHash(refreshTokenHash: string): Promise<void> {
     const rec = this.sessionsByHash.get(refreshTokenHash);
     if (rec) {
@@ -107,6 +146,15 @@ export class InMemoryAuthRepository implements AuthRepository {
     for (const rec of this.sessionsByHash.values()) {
       if (rec.id === sessionId) {
         rec.revokedAt = new Date();
+      }
+    }
+  }
+
+  async revokeAllSessionsForUser(userId: string): Promise<void> {
+    const now = new Date();
+    for (const rec of this.sessionsByHash.values()) {
+      if (rec.userId === userId && rec.revokedAt === null) {
+        rec.revokedAt = now;
       }
     }
   }

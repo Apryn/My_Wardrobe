@@ -24,11 +24,23 @@ import {
   type MediaRepository,
 } from './media/media-repository.js';
 import { InMemorySyncCoordinator, type SyncCoordinator } from './sync/sync-service.js';
+import { WardrobeService } from './wardrobe/wardrobe-service.js';
+import { OutfitService } from './outfits/outfit-service.js';
+import { GeminiStylistService, type GeminiClientAdapter } from './ai/gemini-stylist-service.js';
+import { AvatarService } from './avatar/avatar-service.js';
+import { PackingService } from './packing/packing-service.js';
+import { AccountService } from './account/account-service.js';
 import { registerErrorHandler } from './plugins/error-handler.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerMediaRoutes } from './routes/media.js';
 import { registerSyncRoutes } from './routes/sync.js';
+import { registerWardrobeRoutes } from './routes/wardrobe.js';
+import { registerOutfitRoutes } from './routes/outfits.js';
+import { registerAiRoutes } from './routes/ai.js';
+import { registerAvatarRoutes } from './routes/avatar.js';
+import { registerPackingRoutes } from './routes/packing.js';
+import { registerAccountRoutes } from './routes/account.js';
 
 export interface BuildAppOptions {
   config: AppConfig;
@@ -38,6 +50,7 @@ export interface BuildAppOptions {
   storage?: CloudObjectStorage;
   mediaRepository?: MediaRepository;
   syncCoordinator?: SyncCoordinator;
+  geminiAdapter?: GeminiClientAdapter | null;
   version?: string;
 }
 
@@ -109,11 +122,39 @@ export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
 
   const syncCoordinator = options.syncCoordinator ?? new InMemorySyncCoordinator();
 
+  const wardrobeService = new WardrobeService();
+  const outfitService = new OutfitService(wardrobeService);
+  const packingService = new PackingService(wardrobeService);
+  const avatarService = new AvatarService();
+
+  let stylistService: GeminiStylistService | null = null;
+  const accountService = new AccountService(
+    authRepository,
+    wardrobeService,
+    outfitService,
+    packingService,
+    avatarService,
+    () => stylistService,
+  );
+
+  stylistService = new GeminiStylistService(
+    config,
+    wardrobeService,
+    (userId) => {
+      const prefs = accountService.getPreferences(userId);
+      return {
+        aiEnabled: prefs.aiEnabled,
+        aiSendPhotoConsent: prefs.aiSendPhotoConsent,
+      };
+    },
+    options.geminiAdapter,
+  );
+
   await registerHealthRoutes(app, {
     config,
     db,
     storage,
-    version: options.version ?? '0.1.0',
+    version: options.version ?? '1.0.0',
   });
 
   await registerAuthRoutes(app, {
@@ -130,6 +171,36 @@ export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
 
   await registerSyncRoutes(app, {
     syncCoordinator,
+    authMiddleware,
+  });
+
+  await registerWardrobeRoutes(app, {
+    wardrobeService,
+    authMiddleware,
+  });
+
+  await registerOutfitRoutes(app, {
+    outfitService,
+    authMiddleware,
+  });
+
+  await registerAiRoutes(app, {
+    stylistService,
+    authMiddleware,
+  });
+
+  await registerAvatarRoutes(app, {
+    avatarService,
+    authMiddleware,
+  });
+
+  await registerPackingRoutes(app, {
+    packingService,
+    authMiddleware,
+  });
+
+  await registerAccountRoutes(app, {
+    accountService,
     authMiddleware,
   });
 

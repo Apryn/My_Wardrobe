@@ -78,6 +78,31 @@ export class PostgresAuthRepository implements AuthRepository {
     return res.rows[0] ? mapUserRow(res.rows[0]) : null;
   }
 
+  async updateUserProfile(
+    userId: string,
+    patch: { displayName?: string; avatarUrl?: string | null },
+  ): Promise<AuthUser | null> {
+    const current = await this.findUserById(userId);
+    if (!current) return null;
+    const nextName = patch.displayName !== undefined ? patch.displayName : current.displayName;
+    const nextAvatar = patch.avatarUrl !== undefined ? patch.avatarUrl : current.avatarUrl;
+    const res = await this.db.query<UserRow>(
+      `UPDATE users
+       SET display_name = $2, avatar_url = $3, updated_at = NOW()
+       WHERE id = $1 AND deleted_at IS NULL
+       RETURNING id, google_subject, email, email_verified, display_name, avatar_url, created_at, updated_at`,
+      [userId, nextName, nextAvatar],
+    );
+    return res.rows[0] ? mapUserRow(res.rows[0]) : null;
+  }
+
+  async softDeleteUser(userId: string): Promise<void> {
+    await this.db.query('UPDATE users SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1', [
+      userId,
+    ]);
+    await this.revokeAllSessionsForUser(userId);
+  }
+
   async createSession(record: StoredSessionRecord): Promise<void> {
     await this.db.query(
       `INSERT INTO user_sessions (id, user_id, refresh_token_hash, device_id, platform, expires_at)
@@ -125,6 +150,25 @@ export class PostgresAuthRepository implements AuthRepository {
     return res.rows.length > 0;
   }
 
+  async listActiveSessionsForUser(userId: string): Promise<StoredSessionRecord[]> {
+    const res = await this.db.query<SessionRow>(
+      `SELECT id, user_id, refresh_token_hash, device_id, platform, expires_at, revoked_at
+       FROM user_sessions
+       WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > NOW()
+       ORDER BY created_at DESC`,
+      [userId],
+    );
+    return res.rows.map((row) => ({
+      id: row.id,
+      userId: row.user_id,
+      refreshTokenHash: row.refresh_token_hash,
+      deviceId: row.device_id,
+      platform: row.platform,
+      expiresAt: new Date(row.expires_at),
+      revokedAt: row.revoked_at ? new Date(row.revoked_at) : null,
+    }));
+  }
+
   async revokeSessionByRefreshHash(refreshTokenHash: string): Promise<void> {
     await this.db.query(
       'UPDATE user_sessions SET revoked_at = NOW() WHERE refresh_token_hash = $1 AND revoked_at IS NULL',
@@ -136,6 +180,13 @@ export class PostgresAuthRepository implements AuthRepository {
     await this.db.query(
       'UPDATE user_sessions SET revoked_at = NOW() WHERE id = $1 AND revoked_at IS NULL',
       [sessionId],
+    );
+  }
+
+  async revokeAllSessionsForUser(userId: string): Promise<void> {
+    await this.db.query(
+      'UPDATE user_sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL',
+      [userId],
     );
   }
 }

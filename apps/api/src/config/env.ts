@@ -60,6 +60,11 @@ const EnvSchema = z.object({
     .union([z.boolean(), z.string()])
     .default(true)
     .transform((v) => v === true || v === 'true' || v === '1'),
+
+  GEMINI_API_KEY: z.string().optional().default(''),
+  GEMINI_MODEL: z.string().min(1).default('gemini-4-hydrogen'),
+  AI_DAILY_LIMIT_PER_USER: z.coerce.number().int().min(1).max(1000).default(30),
+  AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60_000).default(15_000),
 });
 
 export type AppConfig = z.infer<typeof EnvSchema>;
