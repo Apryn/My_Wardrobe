@@ -45,7 +45,9 @@ export async function registerAccountRoutes(
   app.get('/v1/account/preferences', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
-    return reply.status(200).send({ preferences: deps.accountService.getPreferences(userId) });
+    return reply
+      .status(200)
+      .send({ preferences: await deps.accountService.getPreferences(userId) });
   });
 
   app.put('/v1/account/preferences', { preHandler }, async (request, reply) => {
@@ -54,7 +56,7 @@ export async function registerAccountRoutes(
     const input = UserPreferencesInputSchema.parse(request.body);
     return reply
       .status(200)
-      .send({ preferences: deps.accountService.updatePreferences(userId, input) });
+      .send({ preferences: await deps.accountService.updatePreferences(userId, input) });
   });
 
   app.get('/v1/account/sessions', { preHandler }, async (request, reply) => {

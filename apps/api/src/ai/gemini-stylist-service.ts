@@ -9,6 +9,7 @@ import type {
 import type { AppConfig } from '../config/env.js';
 import { AppError } from '../errors/app-error.js';
 import type { ClothingItemEntity, WardrobeService } from '../wardrobe/wardrobe-service.js';
+import { InMemoryAiStylistRepository, type AiStylistRepository } from './ai-repository.js';
 
 export interface AiChatMessageEntity {
   id: string;
@@ -118,9 +119,8 @@ const SYSTEM_PROMPT = [
 ].join('\n');
 
 export class GeminiStylistService {
-  private readonly usageLogs: AiUsageLogEntity[] = [];
-  private readonly chatMessages: AiChatMessageEntity[] = [];
   private readonly adapter: GeminiClientAdapter | null;
+  private readonly repository: AiStylistRepository;
 
   constructor(
     private readonly config: Pick<
@@ -128,12 +128,14 @@ export class GeminiStylistService {
       'GEMINI_API_KEY' | 'GEMINI_MODEL' | 'AI_DAILY_LIMIT_PER_USER' | 'AI_TIMEOUT_MS'
     >,
     private readonly wardrobeService: WardrobeService,
-    private readonly checkPreferences: (userId: string) => {
+    private readonly checkPreferences: (userId: string) => Promise<{
       aiEnabled: boolean;
       aiSendPhotoConsent: boolean;
-    },
+    }>,
     adapter?: GeminiClientAdapter | null,
+    repository?: AiStylistRepository,
   ) {
+    this.repository = repository ?? new InMemoryAiStylistRepository();
     if (adapter !== undefined) {
       this.adapter = adapter;
     } else if (config.GEMINI_API_KEY && config.GEMINI_API_KEY.trim().length > 0) {
@@ -143,28 +145,23 @@ export class GeminiStylistService {
     }
   }
 
-  getDailyUsage(userId: string): {
+  async getDailyUsage(userId: string): Promise<{
     dailyUsed: number;
     dailyLimit: number;
     estimatedCostUsd: number;
-  } {
+  }> {
     const startOfDay = new Date();
     startOfDay.setUTCHours(0, 0, 0, 0);
-    const todayLogs = this.usageLogs.filter(
-      (l) => l.userId === userId && Date.parse(l.createdAt) >= startOfDay.getTime(),
-    );
-    const estimatedCostUsd = Number(
-      todayLogs.reduce((acc, l) => acc + l.estimatedCostUsd, 0).toFixed(6),
-    );
+    const summary = await this.repository.getDailyUsageSummary(userId, startOfDay.toISOString());
     return {
-      dailyUsed: todayLogs.length,
+      dailyUsed: summary.count,
       dailyLimit: this.config.AI_DAILY_LIMIT_PER_USER,
-      estimatedCostUsd,
+      estimatedCostUsd: summary.estimatedCostUsd,
     };
   }
 
-  private enforceQuotaAndConsent(userId: string, includePhotos: boolean): void {
-    const prefs = this.checkPreferences(userId);
+  private async enforceQuotaAndConsent(userId: string, includePhotos: boolean): Promise<void> {
+    const prefs = await this.checkPreferences(userId);
     if (!prefs.aiEnabled) {
       throw AppError.forbidden('AI Stylist is disabled in user preferences');
     }
@@ -173,7 +170,7 @@ export class GeminiStylistService {
         'Explicit photo AI consent is required before sending wardrobe images to AI',
       );
     }
-    const usage = this.getDailyUsage(userId);
+    const usage = await this.getDailyUsage(userId);
     if (usage.dailyUsed >= usage.dailyLimit) {
       throw new AppError({
         statusCode: 429,
@@ -183,20 +180,17 @@ export class GeminiStylistService {
     }
   }
 
-  private buildGroundedInventory(userId: string, locationId?: string) {
-    const items = this.wardrobeService.listItems(userId, {
-      locationId,
-      status: 'available',
-    });
-    const categories = new Map(
-      this.wardrobeService.listCategories(userId).map((c) => [c.id, c.name]),
-    );
-    const colors = new Map(
-      this.wardrobeService.listColors(userId).map((c) => [c.id, { name: c.name, hex: c.hexCode }]),
-    );
-    const locations = new Map(
-      this.wardrobeService.listLocations(userId).map((l) => [l.id, l.name]),
-    );
+  private async buildGroundedInventory(userId: string, locationId?: string) {
+    const [items, categoryList, colorList, locationList] = await Promise.all([
+      this.wardrobeService.listItems(userId, { locationId, status: 'available' }),
+      this.wardrobeService.listCategories(userId),
+      this.wardrobeService.listColors(userId),
+      this.wardrobeService.listLocations(userId),
+    ]);
+
+    const categories = new Map(categoryList.map((c) => [c.id, c.name]));
+    const colors = new Map(colorList.map((c) => [c.id, { name: c.name, hex: c.hexCode }]));
+    const locations = new Map(locationList.map((l) => [l.id, l.name]));
 
     const inventory = items.map((item) => ({
       id: item.id,
@@ -304,9 +298,12 @@ export class GeminiStylistService {
   }
 
   async recommend(userId: string, request: AiRecommendationRequest): Promise<AiStylistResponse> {
-    this.enforceQuotaAndConsent(userId, request.includePhotos);
+    await this.enforceQuotaAndConsent(userId, request.includePhotos);
     const start = performance.now();
-    const { items, inventory, validIds } = this.buildGroundedInventory(userId, request.locationId);
+    const { items, inventory, validIds } = await this.buildGroundedInventory(
+      userId,
+      request.locationId,
+    );
 
     const prompt = JSON.stringify({
       task: 'recommend_outfit',
@@ -339,12 +336,15 @@ export class GeminiStylistService {
   }
 
   async chat(userId: string, request: AiChatRequest): Promise<AiStylistResponse> {
-    this.enforceQuotaAndConsent(userId, request.includePhotos);
+    await this.enforceQuotaAndConsent(userId, request.includePhotos);
     const start = performance.now();
-    const { items, inventory, validIds } = this.buildGroundedInventory(userId, request.locationId);
+    const { items, inventory, validIds } = await this.buildGroundedInventory(
+      userId,
+      request.locationId,
+    );
 
     const now = new Date().toISOString();
-    this.chatMessages.push({
+    await this.repository.appendChatMessage({
       id: randomUUID(),
       userId,
       sessionId: request.sessionId,
@@ -377,7 +377,7 @@ export class GeminiStylistService {
       },
     });
 
-    this.chatMessages.push({
+    await this.repository.appendChatMessage({
       id: randomUUID(),
       userId,
       sessionId: request.sessionId,
@@ -391,8 +391,8 @@ export class GeminiStylistService {
     return response;
   }
 
-  listChatHistory(userId: string, sessionId = 'default'): AiChatMessageEntity[] {
-    return this.chatMessages.filter((m) => m.userId === userId && m.sessionId === sessionId);
+  async listChatHistory(userId: string, sessionId = 'default'): Promise<AiChatMessageEntity[]> {
+    return this.repository.listChatMessages(userId, sessionId);
   }
 
   private async executeWithFallback(params: {
@@ -437,11 +437,10 @@ export class GeminiStylistService {
           params.validIds,
         );
 
-        // Approximate token cost estimate (conservative monitoring)
         const estimatedCostUsd = Number(
           ((res.promptTokens * 0.00025 + res.outputTokens * 0.001) / 1000).toFixed(6),
         );
-        this.usageLogs.push({
+        await this.repository.recordUsageLog({
           id: randomUUID(),
           userId: params.userId,
           endpoint: params.endpoint,
@@ -465,7 +464,7 @@ export class GeminiStylistService {
           summary: parsed.summary ?? 'Rekomendasi outfit berdasarkan koleksi lemari Anda.',
           limitations,
           suggestions: cleaned,
-          usage: this.getDailyUsage(params.userId),
+          usage: await this.getDailyUsage(params.userId),
         };
       } catch {
         // Fall through to deterministic grounded fallback
@@ -481,7 +480,7 @@ export class GeminiStylistService {
         : 'GEMINI_API_KEY belum dikonfigurasi; menampilkan mode fallback tervalidasi dari koleksi nyata Anda.',
     });
 
-    this.usageLogs.push({
+    await this.repository.recordUsageLog({
       id: randomUUID(),
       userId: params.userId,
       endpoint: params.endpoint,
@@ -500,16 +499,11 @@ export class GeminiStylistService {
       summary: fallback.summary,
       limitations: fallback.limitations,
       suggestions: fallback.suggestions,
-      usage: this.getDailyUsage(params.userId),
+      usage: await this.getDailyUsage(params.userId),
     };
   }
 
-  purgeUserData(userId: string): void {
-    for (let i = this.chatMessages.length - 1; i >= 0; i -= 1) {
-      if (this.chatMessages[i]?.userId === userId) this.chatMessages.splice(i, 1);
-    }
-    for (let i = this.usageLogs.length - 1; i >= 0; i -= 1) {
-      if (this.usageLogs[i]?.userId === userId) this.usageLogs.splice(i, 1);
-    }
+  async purgeUserData(userId: string): Promise<void> {
+    await this.repository.purgeUserData(userId);
   }
 }

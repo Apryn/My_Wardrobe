@@ -47,10 +47,17 @@ export const AVATAR_PRESETS = [
 export const AVATAR_DISCLAIMER =
   'Tinggi dan berat badan hanya digunakan sebagai estimasi proporsi visual 3D, bukan pengukuran tubuh atau jaminan kecocokan ukuran pakaian.';
 
-export class AvatarService {
+export interface AvatarService {
+  getProfile(userId: string): Promise<AvatarProfileEntity>;
+  upsertProfile(userId: string, input: AvatarProfileInput): Promise<AvatarProfileEntity>;
+  deletePhotoDerivedData(userId: string): Promise<AvatarProfileEntity>;
+  purgeUserData(userId: string): Promise<void>;
+}
+
+export class InMemoryAvatarService implements AvatarService {
   private readonly profiles = new Map<string, AvatarProfileEntity>();
 
-  getProfile(userId: string): AvatarProfileEntity {
+  async getProfile(userId: string): Promise<AvatarProfileEntity> {
     const existing = this.profiles.get(userId);
     if (existing) return existing;
 
@@ -78,7 +85,7 @@ export class AvatarService {
     return initial;
   }
 
-  upsertProfile(userId: string, input: AvatarProfileInput): AvatarProfileEntity {
+  async upsertProfile(userId: string, input: AvatarProfileInput): Promise<AvatarProfileEntity> {
     if (input.mode === 'photo_derived' || input.photoMediaId) {
       if (!input.photoConsentGranted) {
         throw AppError.validation(
@@ -90,7 +97,7 @@ export class AvatarService {
       }
     }
 
-    const existing = this.getProfile(userId);
+    const existing = await this.getProfile(userId);
     const now = new Date().toISOString();
     const updated: AvatarProfileEntity = {
       ...existing,
@@ -117,8 +124,8 @@ export class AvatarService {
     return updated;
   }
 
-  deletePhotoDerivedData(userId: string): AvatarProfileEntity {
-    const existing = this.getProfile(userId);
+  async deletePhotoDerivedData(userId: string): Promise<AvatarProfileEntity> {
+    const existing = await this.getProfile(userId);
     const updated: AvatarProfileEntity = {
       ...existing,
       mode: 'preset',
@@ -132,7 +139,7 @@ export class AvatarService {
     return updated;
   }
 
-  purgeUserData(userId: string): void {
+  async purgeUserData(userId: string): Promise<void> {
     this.profiles.delete(userId);
   }
 }

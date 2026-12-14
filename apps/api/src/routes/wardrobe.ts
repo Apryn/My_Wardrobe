@@ -27,21 +27,23 @@ export async function registerWardrobeRoutes(
   app.get('/v1/wardrobe/dashboard', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
-    return reply.status(200).send(deps.wardrobeService.getDashboard(userId));
+    return reply.status(200).send(await deps.wardrobeService.getDashboard(userId));
   });
 
   // --- Locations ---
   app.get('/v1/wardrobe/locations', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
-    return reply.status(200).send({ locations: deps.wardrobeService.listLocations(userId) });
+    return reply.status(200).send({ locations: await deps.wardrobeService.listLocations(userId) });
   });
 
   app.post('/v1/wardrobe/locations', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
     const input = LocationInputSchema.parse(request.body);
-    return reply.status(201).send({ location: deps.wardrobeService.createLocation(userId, input) });
+    return reply
+      .status(201)
+      .send({ location: await deps.wardrobeService.createLocation(userId, input) });
   });
 
   app.put('/v1/wardrobe/locations/:id', { preHandler }, async (request, reply) => {
@@ -51,14 +53,14 @@ export async function registerWardrobeRoutes(
     const input = LocationInputSchema.parse(request.body);
     return reply
       .status(200)
-      .send({ location: deps.wardrobeService.updateLocation(userId, id, input) });
+      .send({ location: await deps.wardrobeService.updateLocation(userId, id, input) });
   });
 
   app.delete('/v1/wardrobe/locations/:id', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
     const { id } = IdParamSchema.parse(request.params);
-    deps.wardrobeService.deleteLocation(userId, id);
+    await deps.wardrobeService.deleteLocation(userId, id);
     return reply.status(204).send();
   });
 
@@ -66,14 +68,18 @@ export async function registerWardrobeRoutes(
   app.get('/v1/wardrobe/categories', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
-    return reply.status(200).send({ categories: deps.wardrobeService.listCategories(userId) });
+    return reply
+      .status(200)
+      .send({ categories: await deps.wardrobeService.listCategories(userId) });
   });
 
   app.post('/v1/wardrobe/categories', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
     const input = CategoryInputSchema.parse(request.body);
-    return reply.status(201).send({ category: deps.wardrobeService.createCategory(userId, input) });
+    return reply
+      .status(201)
+      .send({ category: await deps.wardrobeService.createCategory(userId, input) });
   });
 
   app.put('/v1/wardrobe/categories/:id', { preHandler }, async (request, reply) => {
@@ -83,14 +89,14 @@ export async function registerWardrobeRoutes(
     const input = CategoryInputSchema.parse(request.body);
     return reply
       .status(200)
-      .send({ category: deps.wardrobeService.updateCategory(userId, id, input) });
+      .send({ category: await deps.wardrobeService.updateCategory(userId, id, input) });
   });
 
   app.delete('/v1/wardrobe/categories/:id', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
     const { id } = IdParamSchema.parse(request.params);
-    deps.wardrobeService.deleteCategory(userId, id);
+    await deps.wardrobeService.deleteCategory(userId, id);
     return reply.status(204).send();
   });
 
@@ -98,7 +104,7 @@ export async function registerWardrobeRoutes(
   app.get('/v1/wardrobe/colors', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
-    const summary = deps.wardrobeService.getColorSummary(userId);
+    const summary = await deps.wardrobeService.getColorSummary(userId);
     return reply.status(200).send({
       colors: summary.map((s) => s.color),
       summary,
@@ -111,14 +117,14 @@ export async function registerWardrobeRoutes(
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
     const input = ColorInputSchema.parse(request.body);
-    return reply.status(201).send({ color: deps.wardrobeService.createColor(userId, input) });
+    return reply.status(201).send({ color: await deps.wardrobeService.createColor(userId, input) });
   });
 
   app.delete('/v1/wardrobe/colors/:id', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
     const { id } = IdParamSchema.parse(request.params);
-    deps.wardrobeService.deleteColor(userId, id);
+    await deps.wardrobeService.deleteColor(userId, id);
     return reply.status(204).send();
   });
 
@@ -127,21 +133,21 @@ export async function registerWardrobeRoutes(
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
     const query = WardrobeFilterQuerySchema.parse(request.query ?? {});
-    return reply.status(200).send({ items: deps.wardrobeService.listItems(userId, query) });
+    return reply.status(200).send({ items: await deps.wardrobeService.listItems(userId, query) });
   });
 
   app.get('/v1/wardrobe/items/:id', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
     const { id } = IdParamSchema.parse(request.params);
-    return reply.status(200).send({ item: deps.wardrobeService.getOwnedItem(userId, id) });
+    return reply.status(200).send({ item: await deps.wardrobeService.getOwnedItem(userId, id) });
   });
 
   app.post('/v1/wardrobe/items', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
     const input = ClothingItemInputSchema.parse(request.body);
-    return reply.status(201).send({ item: deps.wardrobeService.createItem(userId, input) });
+    return reply.status(201).send({ item: await deps.wardrobeService.createItem(userId, input) });
   });
 
   app.put('/v1/wardrobe/items/:id', { preHandler }, async (request, reply) => {
@@ -149,14 +155,16 @@ export async function registerWardrobeRoutes(
     if (!userId) throw AppError.unauthorized();
     const { id } = IdParamSchema.parse(request.params);
     const input = ClothingItemInputSchema.parse(request.body);
-    return reply.status(200).send({ item: deps.wardrobeService.updateItem(userId, id, input) });
+    return reply
+      .status(200)
+      .send({ item: await deps.wardrobeService.updateItem(userId, id, input) });
   });
 
   app.delete('/v1/wardrobe/items/:id', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
     const { id } = IdParamSchema.parse(request.params);
-    deps.wardrobeService.deleteItem(userId, id);
+    await deps.wardrobeService.deleteItem(userId, id);
     return reply.status(204).send();
   });
 }

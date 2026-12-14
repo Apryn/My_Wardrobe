@@ -125,7 +125,39 @@ export const DEFAULT_COLORS = [
   { name: 'Pink', hexCode: '#DB2777', sortOrder: 15 },
 ] as const;
 
-export class WardrobeService {
+export interface WardrobeService {
+  ensureSeeded(userId: string): Promise<void>;
+  recordActivity(userId: string, type: string, summary: string): void;
+  listLocations(userId: string): Promise<LocationEntity[]>;
+  getOwnedLocation(userId: string, id: string): Promise<LocationEntity>;
+  createLocation(userId: string, input: LocationInput): Promise<LocationEntity>;
+  updateLocation(userId: string, id: string, input: LocationInput): Promise<LocationEntity>;
+  deleteLocation(userId: string, id: string): Promise<void>;
+  listCategories(userId: string): Promise<CategoryEntity[]>;
+  getOwnedCategory(userId: string, id: string): Promise<CategoryEntity>;
+  createCategory(userId: string, input: CategoryInput): Promise<CategoryEntity>;
+  updateCategory(userId: string, id: string, input: CategoryInput): Promise<CategoryEntity>;
+  deleteCategory(userId: string, id: string): Promise<void>;
+  listColors(userId: string): Promise<ColorEntity[]>;
+  getOwnedColor(userId: string, id: string): Promise<ColorEntity>;
+  createColor(userId: string, input: ColorInput): Promise<ColorEntity>;
+  deleteColor(userId: string, id: string): Promise<void>;
+  listItems(userId: string, query?: Partial<WardrobeFilterQuery>): Promise<ClothingItemEntity[]>;
+  getOwnedItem(userId: string, id: string): Promise<ClothingItemEntity>;
+  createItem(userId: string, input: ClothingItemInput): Promise<ClothingItemEntity>;
+  updateItem(userId: string, id: string, input: ClothingItemInput): Promise<ClothingItemEntity>;
+  patchItemLocationAndStatus(
+    userId: string,
+    id: string,
+    patch: { locationId?: string | null; status?: ClothingStatus; incrementWear?: boolean },
+  ): Promise<ClothingItemEntity>;
+  deleteItem(userId: string, id: string): Promise<void>;
+  getColorSummary(userId: string): Promise<ColorCatalogSummaryItem[]>;
+  getDashboard(userId: string): Promise<WardrobeDashboard>;
+  purgeUserData(userId: string): Promise<void>;
+}
+
+export class InMemoryWardrobeService implements WardrobeService {
   private readonly seededUsers = new Set<string>();
   private readonly locations = new Map<string, LocationEntity>();
   private readonly categories = new Map<string, CategoryEntity>();
@@ -136,7 +168,7 @@ export class WardrobeService {
     Array<{ type: string; summary: string; timestamp: string }>
   >();
 
-  ensureSeeded(userId: string): void {
+  async ensureSeeded(userId: string): Promise<void> {
     if (this.seededUsers.has(userId)) return;
     this.seededUsers.add(userId);
     const now = new Date().toISOString();
@@ -196,16 +228,15 @@ export class WardrobeService {
     this.activities.set(userId, list);
   }
 
-  // --- Locations ---
-  listLocations(userId: string): LocationEntity[] {
-    this.ensureSeeded(userId);
+  async listLocations(userId: string): Promise<LocationEntity[]> {
+    await this.ensureSeeded(userId);
     return [...this.locations.values()]
       .filter((l) => l.userId === userId && l.deletedAt === null)
       .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
   }
 
-  getOwnedLocation(userId: string, id: string): LocationEntity {
-    this.ensureSeeded(userId);
+  async getOwnedLocation(userId: string, id: string): Promise<LocationEntity> {
+    await this.ensureSeeded(userId);
     const loc = this.locations.get(id);
     if (!loc || loc.deletedAt !== null) {
       throw AppError.notFound('Location not found');
@@ -216,8 +247,8 @@ export class WardrobeService {
     return loc;
   }
 
-  createLocation(userId: string, input: LocationInput): LocationEntity {
-    this.ensureSeeded(userId);
+  async createLocation(userId: string, input: LocationInput): Promise<LocationEntity> {
+    await this.ensureSeeded(userId);
     const now = new Date().toISOString();
     const id = input.id ?? randomUUID();
     const existing = this.locations.get(id);
@@ -240,8 +271,8 @@ export class WardrobeService {
     return entity;
   }
 
-  updateLocation(userId: string, id: string, input: LocationInput): LocationEntity {
-    const existing = this.getOwnedLocation(userId, id);
+  async updateLocation(userId: string, id: string, input: LocationInput): Promise<LocationEntity> {
+    const existing = await this.getOwnedLocation(userId, id);
     const updated: LocationEntity = {
       ...existing,
       name: input.name,
@@ -255,11 +286,10 @@ export class WardrobeService {
     return updated;
   }
 
-  deleteLocation(userId: string, id: string): void {
-    const existing = this.getOwnedLocation(userId, id);
+  async deleteLocation(userId: string, id: string): Promise<void> {
+    const existing = await this.getOwnedLocation(userId, id);
     const now = new Date().toISOString();
     this.locations.set(id, { ...existing, deletedAt: now, updatedAt: now });
-    // Clear references on user's clothing items cleanly
     for (const item of this.items.values()) {
       if (item.userId === userId && item.locationId === id) {
         this.items.set(item.id, { ...item, locationId: null, updatedAt: now });
@@ -268,16 +298,15 @@ export class WardrobeService {
     this.recordActivity(userId, 'location', `Lokasi dihapus: ${existing.name}`);
   }
 
-  // --- Categories ---
-  listCategories(userId: string): CategoryEntity[] {
-    this.ensureSeeded(userId);
+  async listCategories(userId: string): Promise<CategoryEntity[]> {
+    await this.ensureSeeded(userId);
     return [...this.categories.values()]
       .filter((c) => c.userId === userId && c.deletedAt === null)
       .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
   }
 
-  getOwnedCategory(userId: string, id: string): CategoryEntity {
-    this.ensureSeeded(userId);
+  async getOwnedCategory(userId: string, id: string): Promise<CategoryEntity> {
+    await this.ensureSeeded(userId);
     const cat = this.categories.get(id);
     if (!cat || cat.deletedAt !== null) {
       throw AppError.notFound('Category not found');
@@ -288,8 +317,8 @@ export class WardrobeService {
     return cat;
   }
 
-  createCategory(userId: string, input: CategoryInput): CategoryEntity {
-    this.ensureSeeded(userId);
+  async createCategory(userId: string, input: CategoryInput): Promise<CategoryEntity> {
+    await this.ensureSeeded(userId);
     const now = new Date().toISOString();
     const id = input.id ?? randomUUID();
     const existing = this.categories.get(id);
@@ -312,8 +341,8 @@ export class WardrobeService {
     return entity;
   }
 
-  updateCategory(userId: string, id: string, input: CategoryInput): CategoryEntity {
-    const existing = this.getOwnedCategory(userId, id);
+  async updateCategory(userId: string, id: string, input: CategoryInput): Promise<CategoryEntity> {
+    const existing = await this.getOwnedCategory(userId, id);
     const updated: CategoryEntity = {
       ...existing,
       name: input.name,
@@ -326,8 +355,8 @@ export class WardrobeService {
     return updated;
   }
 
-  deleteCategory(userId: string, id: string): void {
-    const existing = this.getOwnedCategory(userId, id);
+  async deleteCategory(userId: string, id: string): Promise<void> {
+    const existing = await this.getOwnedCategory(userId, id);
     const now = new Date().toISOString();
     this.categories.set(id, { ...existing, deletedAt: now, updatedAt: now });
     for (const item of this.items.values()) {
@@ -337,16 +366,15 @@ export class WardrobeService {
     }
   }
 
-  // --- Colors ---
-  listColors(userId: string): ColorEntity[] {
-    this.ensureSeeded(userId);
+  async listColors(userId: string): Promise<ColorEntity[]> {
+    await this.ensureSeeded(userId);
     return [...this.colors.values()]
       .filter((c) => c.userId === userId && c.deletedAt === null)
       .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
   }
 
-  getOwnedColor(userId: string, id: string): ColorEntity {
-    this.ensureSeeded(userId);
+  async getOwnedColor(userId: string, id: string): Promise<ColorEntity> {
+    await this.ensureSeeded(userId);
     const col = this.colors.get(id);
     if (!col || col.deletedAt !== null) {
       throw AppError.notFound('Color not found');
@@ -357,8 +385,8 @@ export class WardrobeService {
     return col;
   }
 
-  createColor(userId: string, input: ColorInput): ColorEntity {
-    this.ensureSeeded(userId);
+  async createColor(userId: string, input: ColorInput): Promise<ColorEntity> {
+    await this.ensureSeeded(userId);
     const now = new Date().toISOString();
     const id = input.id ?? randomUUID();
     const existing = this.colors.get(id);
@@ -381,8 +409,8 @@ export class WardrobeService {
     return entity;
   }
 
-  deleteColor(userId: string, id: string): void {
-    const existing = this.getOwnedColor(userId, id);
+  async deleteColor(userId: string, id: string): Promise<void> {
+    const existing = await this.getOwnedColor(userId, id);
     const now = new Date().toISOString();
     this.colors.set(id, { ...existing, deletedAt: now, updatedAt: now });
     for (const item of this.items.values()) {
@@ -392,15 +420,17 @@ export class WardrobeService {
     }
   }
 
-  // --- Clothing Items ---
-  private validateReferences(userId: string, input: ClothingItemInput): void {
-    if (input.categoryId) this.getOwnedCategory(userId, input.categoryId);
-    if (input.locationId) this.getOwnedLocation(userId, input.locationId);
-    if (input.primaryColorId) this.getOwnedColor(userId, input.primaryColorId);
+  private async validateReferences(userId: string, input: ClothingItemInput): Promise<void> {
+    if (input.categoryId) await this.getOwnedCategory(userId, input.categoryId);
+    if (input.locationId) await this.getOwnedLocation(userId, input.locationId);
+    if (input.primaryColorId) await this.getOwnedColor(userId, input.primaryColorId);
   }
 
-  listItems(userId: string, query?: Partial<WardrobeFilterQuery>): ClothingItemEntity[] {
-    this.ensureSeeded(userId);
+  async listItems(
+    userId: string,
+    query?: Partial<WardrobeFilterQuery>,
+  ): Promise<ClothingItemEntity[]> {
+    await this.ensureSeeded(userId);
     let results = [...this.items.values()].filter(
       (i) => i.userId === userId && i.deletedAt === null,
     );
@@ -439,8 +469,8 @@ export class WardrobeService {
     return results;
   }
 
-  getOwnedItem(userId: string, id: string): ClothingItemEntity {
-    this.ensureSeeded(userId);
+  async getOwnedItem(userId: string, id: string): Promise<ClothingItemEntity> {
+    await this.ensureSeeded(userId);
     const item = this.items.get(id);
     if (!item || item.deletedAt !== null) {
       throw AppError.notFound('Clothing item not found');
@@ -451,9 +481,9 @@ export class WardrobeService {
     return item;
   }
 
-  createItem(userId: string, input: ClothingItemInput): ClothingItemEntity {
-    this.ensureSeeded(userId);
-    this.validateReferences(userId, input);
+  async createItem(userId: string, input: ClothingItemInput): Promise<ClothingItemEntity> {
+    await this.ensureSeeded(userId);
+    await this.validateReferences(userId, input);
     const now = new Date().toISOString();
     const id = input.id ?? randomUUID();
     const existing = this.items.get(id);
@@ -485,9 +515,13 @@ export class WardrobeService {
     return entity;
   }
 
-  updateItem(userId: string, id: string, input: ClothingItemInput): ClothingItemEntity {
-    const existing = this.getOwnedItem(userId, id);
-    this.validateReferences(userId, input);
+  async updateItem(
+    userId: string,
+    id: string,
+    input: ClothingItemInput,
+  ): Promise<ClothingItemEntity> {
+    const existing = await this.getOwnedItem(userId, id);
+    await this.validateReferences(userId, input);
     const updated: ClothingItemEntity = {
       ...existing,
       name: input.name,
@@ -509,14 +543,14 @@ export class WardrobeService {
     return updated;
   }
 
-  patchItemLocationAndStatus(
+  async patchItemLocationAndStatus(
     userId: string,
     id: string,
     patch: { locationId?: string | null; status?: ClothingStatus; incrementWear?: boolean },
-  ): ClothingItemEntity {
-    const existing = this.getOwnedItem(userId, id);
+  ): Promise<ClothingItemEntity> {
+    const existing = await this.getOwnedItem(userId, id);
     if (patch.locationId) {
-      this.getOwnedLocation(userId, patch.locationId);
+      await this.getOwnedLocation(userId, patch.locationId);
     }
     const updated: ClothingItemEntity = {
       ...existing,
@@ -530,16 +564,16 @@ export class WardrobeService {
     return updated;
   }
 
-  deleteItem(userId: string, id: string): void {
-    const existing = this.getOwnedItem(userId, id);
+  async deleteItem(userId: string, id: string): Promise<void> {
+    const existing = await this.getOwnedItem(userId, id);
     const now = new Date().toISOString();
     this.items.set(id, { ...existing, deletedAt: now, updatedAt: now });
     this.recordActivity(userId, 'clothing_delete', `Dihapus: ${existing.name}`);
   }
 
-  getColorSummary(userId: string): ColorCatalogSummaryItem[] {
-    const colors = this.listColors(userId);
-    const items = this.listItems(userId);
+  async getColorSummary(userId: string): Promise<ColorCatalogSummaryItem[]> {
+    const colors = await this.listColors(userId);
+    const items = await this.listItems(userId);
     const countByColor = new Map<string, number>();
     for (const item of items) {
       if (item.primaryColorId) {
@@ -552,11 +586,13 @@ export class WardrobeService {
     });
   }
 
-  getDashboard(userId: string): WardrobeDashboard {
-    const locations = this.listLocations(userId);
-    const categories = this.listCategories(userId);
-    const items = this.listItems(userId, { sort: 'newest' });
-    const colorSummary = this.getColorSummary(userId);
+  async getDashboard(userId: string): Promise<WardrobeDashboard> {
+    const [locations, categories, items, colorSummary] = await Promise.all([
+      this.listLocations(userId),
+      this.listCategories(userId),
+      this.listItems(userId, { sort: 'newest' }),
+      this.getColorSummary(userId),
+    ]);
 
     const countByLoc = new Map<string, number>();
     for (const item of items) {
@@ -592,7 +628,7 @@ export class WardrobeService {
     };
   }
 
-  purgeUserData(userId: string): void {
+  async purgeUserData(userId: string): Promise<void> {
     this.seededUsers.delete(userId);
     this.activities.delete(userId);
     for (const [k, v] of this.items) if (v.userId === userId) this.items.delete(k);

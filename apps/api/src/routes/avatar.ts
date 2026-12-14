@@ -19,7 +19,7 @@ export async function registerAvatarRoutes(
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
     return reply.status(200).send({
-      avatar: deps.avatarService.getProfile(userId),
+      avatar: await deps.avatarService.getProfile(userId),
       presets: AVATAR_PRESETS,
     });
   });
@@ -29,7 +29,7 @@ export async function registerAvatarRoutes(
     if (!userId) throw AppError.unauthorized();
     const input = AvatarProfileInputSchema.parse(request.body);
     return reply.status(200).send({
-      avatar: deps.avatarService.upsertProfile(userId, input),
+      avatar: await deps.avatarService.upsertProfile(userId, input),
     });
   });
 
@@ -37,7 +37,7 @@ export async function registerAvatarRoutes(
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
     return reply.status(200).send({
-      avatar: deps.avatarService.deletePhotoDerivedData(userId),
+      avatar: await deps.avatarService.deletePhotoDerivedData(userId),
       deletedDerivedData: true,
     });
   });

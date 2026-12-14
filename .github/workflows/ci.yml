@@ -76,6 +76,9 @@ jobs:
           pnpm db:migrate
           pnpm db:migrate:status
       - name: Run contract & backend tests
+        env:
+          CI_POSTGRES_INTEGRATION: 'true'
+          DATABASE_URL: postgresql://wardrobe_test:wardrobe_test_password@localhost:5432/my_wardrobe_test
         run: pnpm test
 
   mobile-test-and-android:

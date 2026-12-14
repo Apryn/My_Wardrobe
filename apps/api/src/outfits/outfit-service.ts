@@ -34,26 +34,41 @@ export interface OutfitWearLogEntity {
   createdAt: string;
 }
 
-export class OutfitService {
+export interface OutfitService {
+  listOutfits(userId: string, filters?: { favoriteOnly?: boolean }): Promise<OutfitWithItems[]>;
+  getOwnedOutfit(userId: string, id: string): Promise<OutfitWithItems>;
+  createOutfit(userId: string, input: OutfitInput): Promise<OutfitWithItems>;
+  updateOutfit(userId: string, id: string, input: OutfitInput): Promise<OutfitWithItems>;
+  toggleFavorite(userId: string, id: string): Promise<OutfitWithItems>;
+  deleteOutfit(userId: string, id: string): Promise<void>;
+  logOutfitWorn(
+    userId: string,
+    outfitId: string,
+    input: OutfitWearLogInput,
+  ): Promise<{ log: OutfitWearLogEntity; outfit: OutfitWithItems }>;
+  getWearCalendar(userId: string): Promise<Array<OutfitWearLogEntity & { outfitName: string }>>;
+  purgeUserData(userId: string): Promise<void>;
+}
+
+export class InMemoryOutfitService implements OutfitService {
   private readonly outfits = new Map<string, OutfitEntity>();
   private readonly logs = new Map<string, OutfitWearLogEntity>();
 
   constructor(private readonly wardrobeService: WardrobeService) {}
 
-  private validateOwnedClothingItems(userId: string, itemIds: string[]): string[] {
+  private async validateOwnedClothingItems(userId: string, itemIds: string[]): Promise<string[]> {
     const uniqueIds = [...new Set(itemIds)];
     for (const itemId of uniqueIds) {
-      // Throws 404 if missing or 403 if owned by another user!
-      this.wardrobeService.getOwnedItem(userId, itemId);
+      await this.wardrobeService.getOwnedItem(userId, itemId);
     }
     return uniqueIds;
   }
 
-  private hydrate(userId: string, outfit: OutfitEntity): OutfitWithItems {
+  private async hydrate(userId: string, outfit: OutfitEntity): Promise<OutfitWithItems> {
     const items: ClothingItemEntity[] = [];
     for (const itemId of outfit.clothingItemIds) {
       try {
-        items.push(this.wardrobeService.getOwnedItem(userId, itemId));
+        items.push(await this.wardrobeService.getOwnedItem(userId, itemId));
       } catch {
         // Ignore soft-deleted item references cleanly
       }
@@ -61,7 +76,10 @@ export class OutfitService {
     return { ...outfit, items };
   }
 
-  listOutfits(userId: string, filters?: { favoriteOnly?: boolean }): OutfitWithItems[] {
+  async listOutfits(
+    userId: string,
+    filters?: { favoriteOnly?: boolean },
+  ): Promise<OutfitWithItems[]> {
     let list = [...this.outfits.values()].filter(
       (o) => o.userId === userId && o.deletedAt === null,
     );
@@ -69,10 +87,10 @@ export class OutfitService {
       list = list.filter((o) => o.isFavorite);
     }
     list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    return list.map((o) => this.hydrate(userId, o));
+    return Promise.all(list.map((o) => this.hydrate(userId, o)));
   }
 
-  getOwnedOutfit(userId: string, id: string): OutfitWithItems {
+  async getOwnedOutfit(userId: string, id: string): Promise<OutfitWithItems> {
     const outfit = this.outfits.get(id);
     if (!outfit || outfit.deletedAt !== null) {
       throw AppError.notFound('Outfit not found');
@@ -83,8 +101,8 @@ export class OutfitService {
     return this.hydrate(userId, outfit);
   }
 
-  createOutfit(userId: string, input: OutfitInput): OutfitWithItems {
-    const itemIds = this.validateOwnedClothingItems(userId, input.clothingItemIds);
+  async createOutfit(userId: string, input: OutfitInput): Promise<OutfitWithItems> {
+    const itemIds = await this.validateOwnedClothingItems(userId, input.clothingItemIds);
     const id = input.id ?? randomUUID();
     const existing = this.outfits.get(id);
     if (existing && existing.userId !== userId) {
@@ -112,9 +130,9 @@ export class OutfitService {
     return this.hydrate(userId, outfit);
   }
 
-  updateOutfit(userId: string, id: string, input: OutfitInput): OutfitWithItems {
-    const current = this.getOwnedOutfit(userId, id);
-    const itemIds = this.validateOwnedClothingItems(userId, input.clothingItemIds);
+  async updateOutfit(userId: string, id: string, input: OutfitInput): Promise<OutfitWithItems> {
+    const current = await this.getOwnedOutfit(userId, id);
+    const itemIds = await this.validateOwnedClothingItems(userId, input.clothingItemIds);
     const updated: OutfitEntity = {
       ...current,
       name: input.name,
@@ -130,8 +148,8 @@ export class OutfitService {
     return this.hydrate(userId, updated);
   }
 
-  toggleFavorite(userId: string, id: string): OutfitWithItems {
-    const current = this.getOwnedOutfit(userId, id);
+  async toggleFavorite(userId: string, id: string): Promise<OutfitWithItems> {
+    const current = await this.getOwnedOutfit(userId, id);
     const updated: OutfitEntity = {
       ...current,
       isFavorite: !current.isFavorite,
@@ -142,18 +160,18 @@ export class OutfitService {
     return this.hydrate(userId, updated);
   }
 
-  deleteOutfit(userId: string, id: string): void {
-    const current = this.getOwnedOutfit(userId, id);
+  async deleteOutfit(userId: string, id: string): Promise<void> {
+    const current = await this.getOwnedOutfit(userId, id);
     const now = new Date().toISOString();
     this.outfits.set(id, { ...current, deletedAt: now, updatedAt: now });
   }
 
-  logOutfitWorn(
+  async logOutfitWorn(
     userId: string,
     outfitId: string,
     input: OutfitWearLogInput,
-  ): { log: OutfitWearLogEntity; outfit: OutfitWithItems } {
-    const outfit = this.getOwnedOutfit(userId, outfitId);
+  ): Promise<{ log: OutfitWearLogEntity; outfit: OutfitWithItems }> {
+    const outfit = await this.getOwnedOutfit(userId, outfitId);
     const now = new Date().toISOString();
     const log: OutfitWearLogEntity = {
       id: input.id ?? randomUUID(),
@@ -177,7 +195,7 @@ export class OutfitService {
 
     for (const itemId of outfit.clothingItemIds) {
       try {
-        this.wardrobeService.patchItemLocationAndStatus(userId, itemId, {
+        await this.wardrobeService.patchItemLocationAndStatus(userId, itemId, {
           incrementWear: true,
         });
       } catch {
@@ -190,10 +208,12 @@ export class OutfitService {
       'outfit_wear',
       `Outfit dipakai: ${outfit.name} (${input.wornDate})`,
     );
-    return { log, outfit: this.hydrate(userId, updatedOutfit) };
+    return { log, outfit: await this.hydrate(userId, updatedOutfit) };
   }
 
-  getWearCalendar(userId: string): Array<OutfitWearLogEntity & { outfitName: string }> {
+  async getWearCalendar(
+    userId: string,
+  ): Promise<Array<OutfitWearLogEntity & { outfitName: string }>> {
     return [...this.logs.values()]
       .filter((l) => l.userId === userId)
       .sort(
@@ -205,7 +225,7 @@ export class OutfitService {
       }));
   }
 
-  purgeUserData(userId: string): void {
+  async purgeUserData(userId: string): Promise<void> {
     for (const [k, v] of this.outfits) if (v.userId === userId) this.outfits.delete(k);
     for (const [k, v] of this.logs) if (v.userId === userId) this.logs.delete(k);
   }

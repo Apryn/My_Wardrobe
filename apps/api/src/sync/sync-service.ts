@@ -20,6 +20,7 @@ interface StoredEntityState {
 export interface SyncCoordinator {
   push(userId: string, request: SyncPushRequest): Promise<SyncPushResponse>;
   pull(userId: string, request: SyncPullRequest): Promise<SyncPullResponse>;
+  purgeUserData?(userId: string): Promise<void>;
 }
 
 /**
@@ -173,5 +174,11 @@ export class InMemorySyncCoordinator implements SyncCoordinator {
       serverTimestamp: new Date().toISOString(),
       changes: slice,
     };
+  }
+
+  async purgeUserData(userId: string): Promise<void> {
+    this.entitiesByUser.delete(userId);
+    this.idempotencyByUser.delete(userId);
+    this.changesByUser.delete(userId);
   }
 }

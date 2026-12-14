@@ -25,27 +25,27 @@ export async function registerOutfitRoutes(
     const favoriteOnly = query.favorite === 'true' || query.favorite === '1';
     return reply
       .status(200)
-      .send({ outfits: deps.outfitService.listOutfits(userId, { favoriteOnly }) });
+      .send({ outfits: await deps.outfitService.listOutfits(userId, { favoriteOnly }) });
   });
 
   app.get('/v1/outfits/calendar', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
-    return reply.status(200).send({ history: deps.outfitService.getWearCalendar(userId) });
+    return reply.status(200).send({ history: await deps.outfitService.getWearCalendar(userId) });
   });
 
   app.get('/v1/outfits/:id', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
     const { id } = IdParamSchema.parse(request.params);
-    return reply.status(200).send({ outfit: deps.outfitService.getOwnedOutfit(userId, id) });
+    return reply.status(200).send({ outfit: await deps.outfitService.getOwnedOutfit(userId, id) });
   });
 
   app.post('/v1/outfits', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
     const input = OutfitInputSchema.parse(request.body);
-    return reply.status(201).send({ outfit: deps.outfitService.createOutfit(userId, input) });
+    return reply.status(201).send({ outfit: await deps.outfitService.createOutfit(userId, input) });
   });
 
   app.put('/v1/outfits/:id', { preHandler }, async (request, reply) => {
@@ -53,14 +53,16 @@ export async function registerOutfitRoutes(
     if (!userId) throw AppError.unauthorized();
     const { id } = IdParamSchema.parse(request.params);
     const input = OutfitInputSchema.parse(request.body);
-    return reply.status(200).send({ outfit: deps.outfitService.updateOutfit(userId, id, input) });
+    return reply
+      .status(200)
+      .send({ outfit: await deps.outfitService.updateOutfit(userId, id, input) });
   });
 
   app.post('/v1/outfits/:id/favorite', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
     const { id } = IdParamSchema.parse(request.params);
-    return reply.status(200).send({ outfit: deps.outfitService.toggleFavorite(userId, id) });
+    return reply.status(200).send({ outfit: await deps.outfitService.toggleFavorite(userId, id) });
   });
 
   app.post('/v1/outfits/:id/wear', { preHandler }, async (request, reply) => {
@@ -68,14 +70,14 @@ export async function registerOutfitRoutes(
     if (!userId) throw AppError.unauthorized();
     const { id } = IdParamSchema.parse(request.params);
     const input = OutfitWearLogInputSchema.parse(request.body);
-    return reply.status(201).send(deps.outfitService.logOutfitWorn(userId, id, input));
+    return reply.status(201).send(await deps.outfitService.logOutfitWorn(userId, id, input));
   });
 
   app.delete('/v1/outfits/:id', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
     const { id } = IdParamSchema.parse(request.params);
-    deps.outfitService.deleteOutfit(userId, id);
+    await deps.outfitService.deleteOutfit(userId, id);
     return reply.status(204).send();
   });
 }

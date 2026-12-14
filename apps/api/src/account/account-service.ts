@@ -11,7 +11,9 @@ import type { AvatarService } from '../avatar/avatar-service.js';
 import { AppError } from '../errors/app-error.js';
 import type { OutfitService } from '../outfits/outfit-service.js';
 import type { PackingService } from '../packing/packing-service.js';
+import type { SyncCoordinator } from '../sync/sync-service.js';
 import type { WardrobeService } from '../wardrobe/wardrobe-service.js';
+import { InMemoryAccountRepository, type AccountRepository } from './account-repository.js';
 
 export interface UserPreferencesEntity {
   userId: string;
@@ -55,8 +57,7 @@ export const TERMS_OF_SERVICE_DOCUMENT = {
 };
 
 export class AccountService {
-  private readonly preferences = new Map<string, UserPreferencesEntity>();
-  private readonly deletionRequests = new Map<string, AccountDeletionRecord>();
+  private readonly accountRepository: AccountRepository;
 
   constructor(
     private readonly authRepository: AuthRepository,
@@ -65,10 +66,14 @@ export class AccountService {
     private readonly packingService: PackingService,
     private readonly avatarService: AvatarService,
     private readonly getStylistService: () => GeminiStylistService | null,
-  ) {}
+    accountRepository?: AccountRepository,
+    private readonly syncCoordinator?: SyncCoordinator,
+  ) {
+    this.accountRepository = accountRepository ?? new InMemoryAccountRepository();
+  }
 
-  getPreferences(userId: string): UserPreferencesEntity {
-    const existing = this.preferences.get(userId);
+  async getPreferences(userId: string): Promise<UserPreferencesEntity> {
+    const existing = await this.accountRepository.getPreferences(userId);
     if (existing) return existing;
     const now = new Date().toISOString();
     const initial: UserPreferencesEntity = {
@@ -84,12 +89,14 @@ export class AccountService {
       consentUpdatedAt: now,
       updatedAt: now,
     };
-    this.preferences.set(userId, initial);
-    return initial;
+    return this.accountRepository.savePreferences(initial);
   }
 
-  updatePreferences(userId: string, input: UserPreferencesInput): UserPreferencesEntity {
-    const current = this.getPreferences(userId);
+  async updatePreferences(
+    userId: string,
+    input: UserPreferencesInput,
+  ): Promise<UserPreferencesEntity> {
+    const current = await this.getPreferences(userId);
     const now = new Date().toISOString();
     const consentChanged =
       input.aiSendPhotoConsent !== undefined ||
@@ -109,8 +116,7 @@ export class AccountService {
       consentUpdatedAt: consentChanged ? now : current.consentUpdatedAt,
       updatedAt: now,
     };
-    this.preferences.set(userId, updated);
-    return updated;
+    return this.accountRepository.savePreferences(updated);
   }
 
   async updateProfile(userId: string, input: ProfileUpdateInput): Promise<AuthUser> {
@@ -143,21 +149,45 @@ export class AccountService {
     const user = await this.authRepository.findUserById(userId);
     if (!user) throw AppError.notFound('User account not found');
 
+    const [
+      preferences,
+      avatar,
+      locations,
+      categories,
+      colors,
+      items,
+      outfits,
+      outfitCalendar,
+      packingLists,
+      movements,
+    ] = await Promise.all([
+      this.getPreferences(userId),
+      this.avatarService.getProfile(userId),
+      this.wardrobeService.listLocations(userId),
+      this.wardrobeService.listCategories(userId),
+      this.wardrobeService.listColors(userId),
+      this.wardrobeService.listItems(userId),
+      this.outfitService.listOutfits(userId),
+      this.outfitService.getWearCalendar(userId),
+      this.packingService.listPackingLists(userId),
+      this.packingService.listMovements(userId),
+    ]);
+
     return {
       exportedAt: new Date().toISOString(),
       profile: user,
-      preferences: this.getPreferences(userId),
-      avatar: this.avatarService.getProfile(userId),
+      preferences,
+      avatar,
       wardrobe: {
-        locations: this.wardrobeService.listLocations(userId),
-        categories: this.wardrobeService.listCategories(userId),
-        colors: this.wardrobeService.listColors(userId),
-        items: this.wardrobeService.listItems(userId),
+        locations,
+        categories,
+        colors,
+        items,
       },
-      outfits: this.outfitService.listOutfits(userId),
-      outfitCalendar: this.outfitService.getWearCalendar(userId),
-      packingLists: this.packingService.listPackingLists(userId),
-      movements: this.packingService.listMovements(userId),
+      outfits,
+      outfitCalendar,
+      packingLists,
+      movements,
     };
   }
 
@@ -170,14 +200,19 @@ export class AccountService {
       ? now
       : new Date(now.getTime() + PRIVACY_POLICY_DOCUMENT.retentionDaysForDeletion * 86_400_000);
 
-    // Purge user domain data, avatar photo data, AI logs, preferences & revoke ALL active sessions
-    this.wardrobeService.purgeUserData(userId);
-    this.outfitService.purgeUserData(userId);
-    this.packingService.purgeUserData(userId);
-    this.avatarService.purgeUserData(userId);
-    this.getStylistService()?.purgeUserData(userId);
-    this.preferences.delete(userId);
-    await this.authRepository.softDeleteUser(userId);
+    // Purge in FK-safe order (children -> parents) across all domain tables & revoke ALL active sessions
+    await this.packingService.purgeUserData(userId);
+    await this.outfitService.purgeUserData(userId);
+    await this.avatarService.purgeUserData(userId);
+    const stylist = this.getStylistService();
+    if (stylist) {
+      await stylist.purgeUserData(userId);
+    }
+    if (this.syncCoordinator?.purgeUserData) {
+      await this.syncCoordinator.purgeUserData(userId);
+    }
+    await this.wardrobeService.purgeUserData(userId);
+    await this.accountRepository.deletePreferences(userId);
 
     const record: AccountDeletionRecord = {
       id: randomUUID(),
@@ -188,7 +223,8 @@ export class AccountService {
       scheduledPurgeAt: purgeAt.toISOString(),
       completedAt: input.immediate ? now.toISOString() : null,
     };
-    this.deletionRequests.set(record.id, record);
+    await this.accountRepository.createDeletionRequest(record);
+    await this.authRepository.softDeleteUser(userId);
     return record;
   }
 }

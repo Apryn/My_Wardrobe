@@ -35,12 +35,12 @@ export async function registerAiRoutes(app: FastifyInstance, deps: AiRouteDeps):
     const sessionId = typeof query.sessionId === 'string' ? query.sessionId : 'default';
     return reply
       .status(200)
-      .send({ messages: deps.stylistService.listChatHistory(userId, sessionId) });
+      .send({ messages: await deps.stylistService.listChatHistory(userId, sessionId) });
   });
 
   app.get('/v1/ai/usage', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
-    return reply.status(200).send({ usage: deps.stylistService.getDailyUsage(userId) });
+    return reply.status(200).send({ usage: await deps.stylistService.getDailyUsage(userId) });
   });
 }

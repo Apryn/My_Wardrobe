@@ -51,19 +51,43 @@ export interface ClothingMovementEntity {
   movedAt: string;
 }
 
-export class PackingService {
+export interface PackingService {
+  listPackingLists(userId: string): Promise<PackingListEntity[]>;
+  getOwnedList(userId: string, listId: string): Promise<PackingListEntity>;
+  createPackingList(userId: string, input: PackingListInput): Promise<PackingListEntity>;
+  toggleItemPacked(
+    userId: string,
+    listId: string,
+    clothingItemId: string,
+    isPacked: boolean,
+  ): Promise<PackingListEntity>;
+  transferClothing(
+    userId: string,
+    input: TransferClothingInput,
+  ): Promise<{ items: ClothingItemEntity[]; movements: ClothingMovementEntity[] }>;
+  returnPackedItems(
+    userId: string,
+    listId: string,
+    input: ReturnPackedItemsInput,
+  ): Promise<{ list: PackingListEntity; movements: ClothingMovementEntity[] }>;
+  listMovements(userId: string): Promise<ClothingMovementEntity[]>;
+  deletePackingList(userId: string, listId: string): Promise<void>;
+  purgeUserData(userId: string): Promise<void>;
+}
+
+export class InMemoryPackingService implements PackingService {
   private readonly lists = new Map<string, PackingListEntity>();
   private readonly movements: ClothingMovementEntity[] = [];
 
   constructor(private readonly wardrobeService: WardrobeService) {}
 
-  listPackingLists(userId: string): PackingListEntity[] {
+  async listPackingLists(userId: string): Promise<PackingListEntity[]> {
     return [...this.lists.values()]
       .filter((l) => l.userId === userId && l.deletedAt === null)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
-  getOwnedList(userId: string, listId: string): PackingListEntity {
+  async getOwnedList(userId: string, listId: string): Promise<PackingListEntity> {
     const list = this.lists.get(listId);
     if (!list || list.deletedAt !== null) {
       throw AppError.notFound('Packing list not found');
@@ -74,12 +98,12 @@ export class PackingService {
     return list;
   }
 
-  createPackingList(userId: string, input: PackingListInput): PackingListEntity {
+  async createPackingList(userId: string, input: PackingListInput): Promise<PackingListEntity> {
     if (input.originLocationId) {
-      this.wardrobeService.getOwnedLocation(userId, input.originLocationId);
+      await this.wardrobeService.getOwnedLocation(userId, input.originLocationId);
     }
     if (input.destinationLocationId) {
-      this.wardrobeService.getOwnedLocation(userId, input.destinationLocationId);
+      await this.wardrobeService.getOwnedLocation(userId, input.destinationLocationId);
     }
 
     const listId = input.id ?? randomUUID();
@@ -89,9 +113,10 @@ export class PackingService {
     }
 
     const uniqueItemIds = [...new Set(input.clothingItemIds)];
-    const packingItems: PackingItemEntity[] = uniqueItemIds.map((itemId) => {
-      const item = this.wardrobeService.getOwnedItem(userId, itemId);
-      return {
+    const packingItems: PackingItemEntity[] = [];
+    for (const itemId of uniqueItemIds) {
+      const item = await this.wardrobeService.getOwnedItem(userId, itemId);
+      packingItems.push({
         id: randomUUID(),
         userId,
         packingListId: listId,
@@ -100,8 +125,8 @@ export class PackingService {
         packedAt: null,
         originalLocationId: item.locationId,
         returnedAt: null,
-      };
-    });
+      });
+    }
 
     const now = new Date().toISOString();
     const entity: PackingListEntity = {
@@ -126,13 +151,13 @@ export class PackingService {
     return entity;
   }
 
-  toggleItemPacked(
+  async toggleItemPacked(
     userId: string,
     listId: string,
     clothingItemId: string,
     isPacked: boolean,
-  ): PackingListEntity {
-    const list = this.getOwnedList(userId, listId);
+  ): Promise<PackingListEntity> {
+    const list = await this.getOwnedList(userId, listId);
     const entry = list.items.find((i) => i.clothingItemId === clothingItemId);
     if (!entry) {
       throw AppError.notFound('Item is not in this packing list');
@@ -145,7 +170,7 @@ export class PackingService {
       entry.returnedAt = null;
     }
 
-    this.wardrobeService.patchItemLocationAndStatus(userId, clothingItemId, {
+    await this.wardrobeService.patchItemLocationAndStatus(userId, clothingItemId, {
       status: isPacked ? 'packed' : 'available',
     });
 
@@ -155,28 +180,27 @@ export class PackingService {
     return list;
   }
 
-  transferClothing(
+  async transferClothing(
     userId: string,
     input: TransferClothingInput,
-  ): { items: ClothingItemEntity[]; movements: ClothingMovementEntity[] } {
-    const targetLocation = this.wardrobeService.getOwnedLocation(userId, input.toLocationId);
+  ): Promise<{ items: ClothingItemEntity[]; movements: ClothingMovementEntity[] }> {
+    const targetLocation = await this.wardrobeService.getOwnedLocation(userId, input.toLocationId);
     const movedItems: ClothingItemEntity[] = [];
     const createdMovements: ClothingMovementEntity[] = [];
     const now = new Date().toISOString();
 
     for (const itemId of [...new Set(input.clothingItemIds)]) {
-      const current = this.wardrobeService.getOwnedItem(userId, itemId);
-      const fromLocation = current.locationId
-        ? (() => {
-            try {
-              return this.wardrobeService.getOwnedLocation(userId, current.locationId!);
-            } catch {
-              return null;
-            }
-          })()
-        : null;
+      const current = await this.wardrobeService.getOwnedItem(userId, itemId);
+      let fromLocation = null;
+      if (current.locationId) {
+        try {
+          fromLocation = await this.wardrobeService.getOwnedLocation(userId, current.locationId);
+        } catch {
+          fromLocation = null;
+        }
+      }
 
-      const updated = this.wardrobeService.patchItemLocationAndStatus(userId, itemId, {
+      const updated = await this.wardrobeService.patchItemLocationAndStatus(userId, itemId, {
         locationId: targetLocation.id,
         status: 'available',
       });
@@ -208,12 +232,12 @@ export class PackingService {
     return { items: movedItems, movements: createdMovements };
   }
 
-  returnPackedItems(
+  async returnPackedItems(
     userId: string,
     listId: string,
     input: ReturnPackedItemsInput,
-  ): { list: PackingListEntity; movements: ClothingMovementEntity[] } {
-    const list = this.getOwnedList(userId, listId);
+  ): Promise<{ list: PackingListEntity; movements: ClothingMovementEntity[] }> {
+    const list = await this.getOwnedList(userId, listId);
     const createdMovements: ClothingMovementEntity[] = [];
     const now = new Date().toISOString();
 
@@ -221,28 +245,26 @@ export class PackingService {
       const entry = list.items.find((i) => i.clothingItemId === itemId);
       if (!entry) continue;
 
-      const current = this.wardrobeService.getOwnedItem(userId, itemId);
+      const current = await this.wardrobeService.getOwnedItem(userId, itemId);
       const targetLocId = entry.originalLocationId ?? list.originLocationId;
-      const fromLoc = current.locationId
-        ? (() => {
-            try {
-              return this.wardrobeService.getOwnedLocation(userId, current.locationId!);
-            } catch {
-              return null;
-            }
-          })()
-        : null;
-      const toLoc = targetLocId
-        ? (() => {
-            try {
-              return this.wardrobeService.getOwnedLocation(userId, targetLocId);
-            } catch {
-              return null;
-            }
-          })()
-        : null;
+      let fromLoc = null;
+      if (current.locationId) {
+        try {
+          fromLoc = await this.wardrobeService.getOwnedLocation(userId, current.locationId);
+        } catch {
+          fromLoc = null;
+        }
+      }
+      let toLoc = null;
+      if (targetLocId) {
+        try {
+          toLoc = await this.wardrobeService.getOwnedLocation(userId, targetLocId);
+        } catch {
+          toLoc = null;
+        }
+      }
 
-      this.wardrobeService.patchItemLocationAndStatus(userId, itemId, {
+      await this.wardrobeService.patchItemLocationAndStatus(userId, itemId, {
         locationId: toLoc?.id ?? current.locationId,
         status: 'available',
       });
@@ -276,18 +298,17 @@ export class PackingService {
     return { list, movements: createdMovements };
   }
 
-  listMovements(userId: string): ClothingMovementEntity[] {
+  async listMovements(userId: string): Promise<ClothingMovementEntity[]> {
     return this.movements.filter((m) => m.userId === userId);
   }
 
-  deletePackingList(userId: string, listId: string): void {
-    const list = this.getOwnedList(userId, listId);
+  async deletePackingList(userId: string, listId: string): Promise<void> {
+    const list = await this.getOwnedList(userId, listId);
     const now = new Date().toISOString();
-    // Ensure packed items are safely returned to available status
     for (const item of list.items) {
       if (item.isPacked) {
         try {
-          this.wardrobeService.patchItemLocationAndStatus(userId, item.clothingItemId, {
+          await this.wardrobeService.patchItemLocationAndStatus(userId, item.clothingItemId, {
             status: 'available',
           });
         } catch {
@@ -298,7 +319,7 @@ export class PackingService {
     this.lists.set(listId, { ...list, deletedAt: now, updatedAt: now });
   }
 
-  purgeUserData(userId: string): void {
+  async purgeUserData(userId: string): Promise<void> {
     for (const [k, v] of this.lists) if (v.userId === userId) this.lists.delete(k);
     for (let i = this.movements.length - 1; i >= 0; i -= 1) {
       if (this.movements[i]?.userId === userId) this.movements.splice(i, 1);
