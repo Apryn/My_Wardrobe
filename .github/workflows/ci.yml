@@ -120,6 +120,13 @@ jobs:
           ls -lh build/app/outputs/flutter-apk/app-dev-debug.apk
           ls -lh build/app/outputs/flutter-apk/app-prod-release.apk
           ls -lh build/app/outputs/bundle/prodRelease/app-prod-release.aab
+      - name: Upload Android Release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: my-wardrobe-android-release-apk
+          path: apps/mobile/build/app/outputs/flutter-apk/app-prod-release.apk
+          retention-days: 14
+          if-no-files-found: error
 
   mobile-ios-simulator:
     name: Flutter iOS Simulator & Release No-Codesign Builds (macOS)
