@@ -7,6 +7,7 @@ useDefault = true
 description = "Allowlist synthetic test fixtures and documented placeholder templates only"
 paths = [
   '''^\.env\.example$''',
+  '''^infrastructure/deployment/env\..*\.example$''',
   '''^apps/mobile/ios/Flutter/GoogleOAuth\.xcconfig\.example$''',
   '''^apps/api/tests/''',
   '''^apps/mobile/test/''',

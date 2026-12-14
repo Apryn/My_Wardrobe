@@ -85,5 +85,26 @@ export function loadConfig(rawEnv: Record<string, string | undefined> = process.
   if (!result.success) {
     throw new ConfigValidationError(result.error.issues);
   }
-  return result.data;
+  const config = result.data;
+  if (config.NODE_ENV === 'production' || config.APP_ENV === 'production') {
+    if (config.STORAGE_PROVIDER === 'mock') {
+      throw new ConfigValidationError([
+        {
+          code: 'custom',
+          path: ['STORAGE_PROVIDER'],
+          message: 'STORAGE_PROVIDER cannot be "mock" in production',
+        },
+      ]);
+    }
+    if (config.SESSION_JWT_SECRET.toLowerCase().includes('replace_with')) {
+      throw new ConfigValidationError([
+        {
+          code: 'custom',
+          path: ['SESSION_JWT_SECRET'],
+          message: 'Development placeholder JWT secret is forbidden in production',
+        },
+      ]);
+    }
+  }
+  return config;
 }

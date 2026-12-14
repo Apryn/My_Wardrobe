@@ -14,6 +14,22 @@ test('loadConfig rejects missing or invalid environment configuration safely', (
       }),
     ConfigValidationError,
   );
+
+  // Production environment rejects mock storage and placeholder secrets
+  assert.throws(
+    () =>
+      loadConfig({
+        NODE_ENV: 'production',
+        APP_ENV: 'production',
+        DATABASE_URL: 'postgresql://user:pass@db.prod.internal:5432/wardrobe',
+        GOOGLE_ALLOWED_AUDIENCES: 'prod.apps.googleusercontent.com',
+        SESSION_JWT_SECRET: 'replace_with_at_least_32_char_random_secret_for_dev',
+        STORAGE_PROVIDER: 'mock',
+        STORAGE_ACCESS_KEY_ID: 'key',
+        STORAGE_SECRET_ACCESS_KEY: 'secret',
+      }),
+    ConfigValidationError,
+  );
 });
 
 test('GET /health reports healthy app and dependency status', async () => {

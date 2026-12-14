@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, 'verification/**']
+    branches: [main, 'verification/**', 'feat/**']
   workflow_dispatch:
 
 permissions:
@@ -79,7 +79,7 @@ jobs:
         run: pnpm test
 
   mobile-test-and-android:
-    name: Flutter Quality, Tests & Android Dev Build
+    name: Flutter Quality, Tests & Android Builds (Dev + Release)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -100,18 +100,26 @@ jobs:
       - name: Static analysis
         working-directory: apps/mobile
         run: flutter analyze --fatal-infos
-      - name: Run Flutter unit, widget & SQLite migration tests
+      - name: Run Flutter unit, widget, migration & performance tests
         working-directory: apps/mobile
         run: flutter test --reporter expanded
       - name: Build Android development APK
         working-directory: apps/mobile
         run: flutter build apk --debug --flavor dev --dart-define=APP_ENV=development
-      - name: Verify Android APK output
+      - name: Build Android release APK & App Bundle (prod flavor)
         working-directory: apps/mobile
-        run: ls -lh build/app/outputs/flutter-apk/app-dev-debug.apk
+        run: |
+          flutter build apk --release --flavor prod --dart-define=APP_ENV=production
+          flutter build appbundle --release --flavor prod --dart-define=APP_ENV=production
+      - name: Verify Android build outputs
+        working-directory: apps/mobile
+        run: |
+          ls -lh build/app/outputs/flutter-apk/app-dev-debug.apk
+          ls -lh build/app/outputs/flutter-apk/app-prod-release.apk
+          ls -lh build/app/outputs/bundle/prodRelease/app-prod-release.aab
 
   mobile-ios-simulator:
-    name: Flutter iOS Simulator Build (macOS)
+    name: Flutter iOS Simulator & Release No-Codesign Builds (macOS)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -132,7 +140,7 @@ jobs:
               > apps/mobile/ios/Flutter/GoogleOAuth.xcconfig
             echo "Configured GoogleOAuth.xcconfig from GitHub Secrets (values masked)."
           else
-            echo "GitHub Secrets for iOS Google OAuth are not set; proceeding with empty xcconfig defaults for simulator build verification."
+            echo "GitHub Secrets for iOS Google OAuth are not set; proceeding with empty xcconfig defaults for build verification."
           fi
       - name: Install Flutter dependencies
         working-directory: apps/mobile
@@ -140,9 +148,14 @@ jobs:
       - name: Build iOS Simulator app (no codesign)
         working-directory: apps/mobile
         run: flutter build ios --simulator --debug --no-codesign --dart-define=APP_ENV=development
-      - name: Verify iOS Simulator app bundle output
+      - name: Build iOS Release app (no codesign)
         working-directory: apps/mobile
-        run: ls -ld build/ios/iphonesimulator/Runner.app
+        run: flutter build ios --release --no-codesign --dart-define=APP_ENV=production
+      - name: Verify iOS build bundle outputs
+        working-directory: apps/mobile
+        run: |
+          ls -ld build/ios/iphonesimulator/Runner.app
+          ls -ld build/ios/iphoneos/Runner.app
       - name: Clean up generated OAuth xcconfig
         if: always()
         run: rm -f apps/mobile/ios/Flutter/GoogleOAuth.xcconfig
