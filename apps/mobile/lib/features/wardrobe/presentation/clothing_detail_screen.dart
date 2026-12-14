@@ -1,16 +1,21 @@
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/router/app_router.dart';
 import '../../../core/design_system/tokens/app_colors.dart';
+import '../../../core/design_system/tokens/app_radius.dart';
 import '../../../core/design_system/tokens/app_spacing.dart';
 import '../../../core/design_system/tokens/app_typography.dart';
 import '../../../core/design_system/widgets/app_button.dart';
 import '../../../core/design_system/widgets/app_card.dart';
 import '../../../core/design_system/widgets/app_state_views.dart';
+import '../../../core/design_system/widgets/photo_lightbox_viewer.dart';
 import '../../../core/design_system/widgets/responsive_shell.dart';
 import '../../../core/di/providers.dart';
+import '../../media/domain/media_models.dart';
 import '../domain/entities/wardrobe_entities.dart';
 
 class ClothingDetailScreen extends ConsumerWidget {
@@ -29,13 +34,21 @@ class ClothingDetailScreen extends ConsumerWidget {
 
     return ResponsiveShell(
       title: 'Detail Pakaian',
-      body: FutureBuilder<ClothingItem?>(
-        future: ref.read(wardrobeRepositoryProvider).getClothingItem(itemId),
+      body: FutureBuilder<(ClothingItem?, List<StoredLocalMedia>)>(
+        future: Future.wait([
+          ref.read(wardrobeRepositoryProvider).getClothingItem(itemId),
+          ref.read(localMediaManagerProvider).listMediaForItem(itemId),
+        ]).then(
+          (res) => (res[0] as ClothingItem?, res[1] as List<StoredLocalMedia>),
+        ),
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const AppLoadingView(message: 'Memuat detail...');
           }
-          final item = snapshot.data;
+          final data = snapshot.data;
+          final item = data?.$1;
+          final photos = data?.$2 ?? const <StoredLocalMedia>[];
+
           if (item == null) {
             return AppErrorStateView(
               title: 'Pakaian tidak ditemukan',
@@ -61,9 +74,85 @@ class ClothingDetailScreen extends ConsumerWidget {
                   .firstOrNull ??
               'Belum dipilih';
 
+          final photoPaths = photos.map((p) => p.localPath).toList();
+
           return ListView(
             padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
             children: [
+              if (photos.isNotEmpty) ...[
+                SizedBox(
+                  height: 240,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: photos.length,
+                    separatorBuilder: (_, __) =>
+                        const SizedBox(width: AppSpacing.sm),
+                    itemBuilder: (context, index) {
+                      final media = photos[index];
+                      final file = File(media.localPath);
+                      return GestureDetector(
+                        onTap: () => PhotoLightboxViewer.open(
+                          context,
+                          imagePaths: photoPaths,
+                          initialIndex: index,
+                          title: item.name,
+                        ),
+                        child: ClipRRect(
+                          borderRadius: AppRadius.lgAll,
+                          child: Stack(
+                            children: [
+                              Container(
+                                width: photos.length == 1 ? 320 : 220,
+                                height: 240,
+                                color: AppColors.surfaceElevated,
+                                child: file.existsSync()
+                                    ? Image.file(file, fit: BoxFit.cover)
+                                    : const Center(
+                                        child: Icon(
+                                          Icons.checkroom_rounded,
+                                          size: 48,
+                                          color: AppColors.textTertiary,
+                                        ),
+                                      ),
+                              ),
+                              Positioned(
+                                right: AppSpacing.xs,
+                                bottom: AppSpacing.xs,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 4,
+                                  ),
+                                  decoration: const BoxDecoration(
+                                    color: Color(0xAA0E0E10),
+                                    borderRadius: AppRadius.smAll,
+                                  ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.zoom_in_rounded,
+                                        size: 14,
+                                        color: AppColors.textPrimary,
+                                      ),
+                                      SizedBox(width: 4),
+                                      Text(
+                                        'Zoom',
+                                        style: AppTypography.caption,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+              ],
               AppCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

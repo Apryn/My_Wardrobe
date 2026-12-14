@@ -282,7 +282,7 @@ async function runFullRestartPersistenceSuite(db: DatabaseClient, label: string)
       rumahCount: number;
       locationCounts: Array<{ name: string }>;
     };
-    assert.equal(dashBody.totalClothingItems, 2);
+    assert.equal(dashBody.totalClothingItems, 3); // 2 REST items + 1 Synced Offline Jacket materialized!
     assert.equal(dashBody.messCount, 1); // item2 still in Mess (packed)
     assert.equal(dashBody.rumahCount, 1); // item1 moved to Rumah
     assert.equal(dashBody.locationCounts.length, 2); // No duplicate seed!

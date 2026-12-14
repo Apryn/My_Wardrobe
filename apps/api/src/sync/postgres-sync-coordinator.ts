@@ -150,6 +150,8 @@ export class PostgresSyncCoordinator implements SyncCoordinator {
           ],
         );
 
+        await this.materializeDomainEntity(tx, userId, mutation, nextVersion);
+
         results.push(appliedResult);
       }
 
@@ -207,5 +209,193 @@ export class PostgresSyncCoordinator implements SyncCoordinator {
       await tx.query('DELETE FROM sync_idempotency_keys WHERE user_id = $1', [userId]);
       await tx.query('DELETE FROM sync_change_log WHERE user_id = $1', [userId]);
     });
+  }
+
+  private async resolveOwnedId(
+    tx: Parameters<Parameters<DatabaseClient['withTransaction']>[0]>[0],
+    table: 'locations' | 'categories' | 'colors',
+    userId: string,
+    candidate: unknown,
+  ): Promise<string | null> {
+    if (typeof candidate !== 'string' || candidate.length < 32) return null;
+    const res = await tx.query<{ id: string }>(
+      `SELECT id FROM ${table} WHERE id = $1 AND user_id = $2`,
+      [candidate, userId],
+    );
+    return res.rows[0]?.id ?? null;
+  }
+
+  private async materializeDomainEntity(
+    tx: Parameters<Parameters<DatabaseClient['withTransaction']>[0]>[0],
+    userId: string,
+    mutation: SyncMutation,
+    version: number,
+  ): Promise<void> {
+    const p = mutation.payload;
+    const isDelete = mutation.operation === 'delete';
+
+    if (mutation.entityType === 'location') {
+      if (isDelete) {
+        await tx.query(
+          'UPDATE locations SET deleted_at = NOW(), version = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2',
+          [mutation.entityId, userId, version],
+        );
+        return;
+      }
+      if (typeof p.name !== 'string' || !p.name) return;
+      await tx.query(
+        `INSERT INTO locations (id, user_id, name, description, sort_order, version)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (id) DO UPDATE SET
+           name = EXCLUDED.name, description = EXCLUDED.description, sort_order = EXCLUDED.sort_order,
+           version = EXCLUDED.version, deleted_at = NULL, updated_at = NOW()
+         WHERE locations.user_id = EXCLUDED.user_id`,
+        [
+          mutation.entityId,
+          userId,
+          p.name,
+          typeof p.description === 'string' ? p.description : null,
+          typeof p.sortOrder === 'number' ? p.sortOrder : 0,
+          version,
+        ],
+      );
+      return;
+    }
+
+    if (mutation.entityType === 'category') {
+      if (isDelete) {
+        await tx.query(
+          'UPDATE categories SET deleted_at = NOW(), version = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2',
+          [mutation.entityId, userId, version],
+        );
+        return;
+      }
+      if (typeof p.name !== 'string' || !p.name) return;
+      await tx.query(
+        `INSERT INTO categories (id, user_id, name, icon_name, sort_order, is_system, version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (id) DO UPDATE SET
+           name = EXCLUDED.name, icon_name = EXCLUDED.icon_name, sort_order = EXCLUDED.sort_order,
+           version = EXCLUDED.version, deleted_at = NULL, updated_at = NOW()
+         WHERE categories.user_id = EXCLUDED.user_id`,
+        [
+          mutation.entityId,
+          userId,
+          p.name,
+          typeof p.iconName === 'string' ? p.iconName : null,
+          typeof p.sortOrder === 'number' ? p.sortOrder : 0,
+          Boolean(p.isSystem),
+          version,
+        ],
+      );
+      return;
+    }
+
+    if (mutation.entityType === 'color') {
+      if (isDelete) {
+        await tx.query(
+          'UPDATE colors SET deleted_at = NOW(), version = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2',
+          [mutation.entityId, userId, version],
+        );
+        return;
+      }
+      if (typeof p.name !== 'string' || typeof p.hexCode !== 'string') return;
+      await tx.query(
+        `INSERT INTO colors (id, user_id, name, hex_code, sort_order, is_system, version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (id) DO UPDATE SET
+           name = EXCLUDED.name, hex_code = EXCLUDED.hex_code, sort_order = EXCLUDED.sort_order,
+           version = EXCLUDED.version, deleted_at = NULL, updated_at = NOW()
+         WHERE colors.user_id = EXCLUDED.user_id`,
+        [
+          mutation.entityId,
+          userId,
+          p.name,
+          p.hexCode.toUpperCase(),
+          typeof p.sortOrder === 'number' ? p.sortOrder : 0,
+          Boolean(p.isSystem),
+          version,
+        ],
+      );
+      return;
+    }
+
+    if (mutation.entityType === 'clothing_item') {
+      if (isDelete) {
+        await tx.query(
+          'UPDATE clothing_items SET deleted_at = NOW(), version = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2',
+          [mutation.entityId, userId, version],
+        );
+        return;
+      }
+      if (typeof p.name !== 'string' || !p.name) return;
+      const categoryId = await this.resolveOwnedId(tx, 'categories', userId, p.categoryId);
+      const locationId = await this.resolveOwnedId(tx, 'locations', userId, p.locationId);
+      const colorId = await this.resolveOwnedId(tx, 'colors', userId, p.primaryColorId);
+      const status =
+        p.status === 'packed' || p.status === 'laundry' || p.status === 'archived'
+          ? p.status
+          : 'available';
+
+      await tx.query(
+        `INSERT INTO clothing_items (
+           id, user_id, name, brand, size, notes, category_id, location_id, primary_color_id,
+           status, is_favorite, wear_count, version
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+         ON CONFLICT (id) DO UPDATE SET
+           name = EXCLUDED.name, brand = EXCLUDED.brand, size = EXCLUDED.size, notes = EXCLUDED.notes,
+           category_id = EXCLUDED.category_id, location_id = EXCLUDED.location_id,
+           primary_color_id = EXCLUDED.primary_color_id, status = EXCLUDED.status,
+           is_favorite = EXCLUDED.is_favorite, wear_count = EXCLUDED.wear_count,
+           version = EXCLUDED.version, deleted_at = NULL, updated_at = NOW()
+         WHERE clothing_items.user_id = EXCLUDED.user_id`,
+        [
+          mutation.entityId,
+          userId,
+          p.name,
+          typeof p.brand === 'string' ? p.brand : null,
+          typeof p.size === 'string' ? p.size : null,
+          typeof p.notes === 'string' ? p.notes : null,
+          categoryId,
+          locationId,
+          colorId,
+          status,
+          Boolean(p.isFavorite),
+          typeof p.wearCount === 'number' ? p.wearCount : 0,
+          version,
+        ],
+      );
+      return;
+    }
+
+    if (mutation.entityType === 'outfit') {
+      if (isDelete) {
+        await tx.query(
+          'UPDATE outfits SET deleted_at = NOW(), version = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2',
+          [mutation.entityId, userId, version],
+        );
+        return;
+      }
+      if (typeof p.name !== 'string' || !p.name) return;
+      await tx.query(
+        `INSERT INTO outfits (id, user_id, name, notes, occasion, is_favorite, version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (id) DO UPDATE SET
+           name = EXCLUDED.name, notes = EXCLUDED.notes, occasion = EXCLUDED.occasion,
+           is_favorite = EXCLUDED.is_favorite, version = EXCLUDED.version,
+           deleted_at = NULL, updated_at = NOW()
+         WHERE outfits.user_id = EXCLUDED.user_id`,
+        [
+          mutation.entityId,
+          userId,
+          p.name,
+          typeof p.notes === 'string' ? p.notes : null,
+          typeof p.occasion === 'string' ? p.occasion : null,
+          Boolean(p.isFavorite),
+          version,
+        ],
+      );
+    }
   }
 }

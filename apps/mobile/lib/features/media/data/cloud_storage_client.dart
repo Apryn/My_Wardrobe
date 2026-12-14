@@ -22,6 +22,16 @@ abstract interface class CloudObjectStorageClient {
     required SignedUploadContract contract,
     required Uint8List bytes,
   });
+
+  Future<void> completeUpload({
+    required String accessToken,
+    required String mediaId,
+    required String objectKey,
+    required int width,
+    required int height,
+    required int byteSize,
+    required String checksumSha256,
+  });
 }
 
 class HttpCloudObjectStorageClient implements CloudObjectStorageClient {
@@ -91,6 +101,40 @@ class HttpCloudObjectStorageClient implements CloudObjectStorageClient {
       throw NetworkFailure(
         'Signed object upload failed (${res.statusCode})',
         code: 'OBJECT_UPLOAD_FAILED',
+      );
+    }
+  }
+
+  @override
+  Future<void> completeUpload({
+    required String accessToken,
+    required String mediaId,
+    required String objectKey,
+    required int width,
+    required int height,
+    required int byteSize,
+    required String checksumSha256,
+  }) async {
+    final res = await _client.post(
+      Uri.parse('$apiBaseUrl/v1/media/complete'),
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $accessToken',
+      },
+      body: jsonEncode({
+        'mediaId': mediaId,
+        'objectKey': objectKey,
+        'width': width > 0 ? width : 1,
+        'height': height > 0 ? height : 1,
+        'byteSize': byteSize,
+        'checksumSha256': checksumSha256,
+      }),
+    );
+
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw NetworkFailure(
+        'Media upload completion failed (${res.statusCode})',
+        code: 'MEDIA_COMPLETE_FAILED',
       );
     }
   }

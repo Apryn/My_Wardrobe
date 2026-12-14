@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +13,7 @@ import '../../../core/design_system/widgets/app_card.dart';
 import '../../../core/design_system/widgets/app_state_views.dart';
 import '../../../core/design_system/widgets/app_text_field.dart';
 import '../../../core/di/providers.dart';
+import '../../media/domain/media_models.dart';
 import '../data/drift_account_repository.dart';
 
 class ProfileScreen extends ConsumerWidget {
@@ -43,6 +46,119 @@ class ProfileScreen extends ConsumerWidget {
     );
   }
 
+  Future<void> _showEditProfileDialog(
+    BuildContext context,
+    WidgetRef ref, {
+    required String currentName,
+    String? currentAvatarPath,
+  }) async {
+    final nameCtrl = TextEditingController(text: currentName);
+    String? avatarPath = currentAvatarPath;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AlertDialog(
+          backgroundColor: AppColors.surfaceElevated,
+          title: const Text('Edit Profil'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircleAvatar(
+                radius: 36,
+                backgroundColor: AppColors.surface,
+                backgroundImage:
+                    avatarPath != null && File(avatarPath!).existsSync()
+                        ? FileImage(File(avatarPath!))
+                        : null,
+                child: avatarPath == null || !File(avatarPath!).existsSync()
+                    ? const Icon(
+                        Icons.person_outline_rounded,
+                        size: 32,
+                        color: AppColors.textSecondary,
+                      )
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              Wrap(
+                spacing: AppSpacing.xs,
+                children: [
+                  TextButton.icon(
+                    onPressed: () async {
+                      final stored = await ref
+                          .read(localMediaManagerProvider)
+                          .pickAndStore(
+                            source: MediaPickSource.gallery,
+                            cropAspectRatio: 1.0,
+                          );
+                      if (stored != null) {
+                        setModalState(() => avatarPath = stored.localPath);
+                      }
+                    },
+                    icon: const Icon(Icons.photo_library_outlined, size: 16),
+                    label: const Text('Galeri'),
+                  ),
+                  TextButton.icon(
+                    onPressed: () async {
+                      final stored = await ref
+                          .read(localMediaManagerProvider)
+                          .pickAndStore(
+                            source: MediaPickSource.camera,
+                            cropAspectRatio: 1.0,
+                          );
+                      if (stored != null) {
+                        setModalState(() => avatarPath = stored.localPath);
+                      }
+                    },
+                    icon: const Icon(Icons.camera_alt_outlined, size: 16),
+                    label: const Text('Kamera'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              AppTextField(
+                controller: nameCtrl,
+                label: 'Nama Tampilan',
+                hintText: 'Contoh: Apryn',
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Batal'),
+            ),
+            TextButton(
+              onPressed: () {
+                if (nameCtrl.text.trim().isNotEmpty) {
+                  Navigator.of(ctx).pop(true);
+                }
+              },
+              child: const Text('Simpan'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (saved == true) {
+      final isOnline = await ref.read(connectivityServiceProvider).isOnline();
+      final env = ref.read(appEnvironmentProvider);
+      await ref.read(accountRepositoryProvider).saveLocalProfile(
+            displayName: nameCtrl.text.trim(),
+            avatarLocalPath: avatarPath,
+            apiBaseUrl: env.apiBaseUrl,
+            isOnline: isOnline,
+          );
+      _refresh(ref);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Profil berhasil diperbarui.')),
+        );
+      }
+    }
+  }
+
   Future<void> _confirmDeleteAccount(
     BuildContext context,
     WidgetRef ref,
@@ -58,7 +174,7 @@ class ProfileScreen extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Tindakan ini menghapus seluruh pakaian, outfit, packing list, foto lokal privat, dan mencabut semua sesi aktif. Ketik DELETE MY ACCOUNT untuk konfirmasi.',
+              'Tindakan ini menghapus seluruh pakaian, outfit, packing list, foto lokal privat, data server (jika online), dan mencabut semua sesi aktif. Ketik DELETE MY ACCOUNT untuk konfirmasi.',
               style: AppTypography.bodySecondary,
             ),
             const SizedBox(height: AppSpacing.md),
@@ -87,13 +203,24 @@ class ProfileScreen extends ConsumerWidget {
     );
 
     if (confirmed == true) {
-      await ref.read(accountRepositoryProvider).deleteAllLocalUserData();
+      final isOnline = await ref.read(connectivityServiceProvider).isOnline();
+      final env = ref.read(appEnvironmentProvider);
+      final remoteDeleted = await ref
+          .read(accountRepositoryProvider)
+          .deleteAccountWithBackendSync(
+            apiBaseUrl: env.apiBaseUrl,
+            isOnline: isOnline,
+          );
       await ref.read(authControllerProvider.notifier).signOut();
       _refresh(ref);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Seluruh data lokal dan sesi akun telah dihapus.'),
+          SnackBar(
+            content: Text(
+              remoteDeleted
+                  ? 'Seluruh data akun di server & perangkat telah dihapus.'
+                  : 'Seluruh data lokal dan sesi akun telah dihapus.',
+            ),
           ),
         );
       }
@@ -105,6 +232,13 @@ class ProfileScreen extends ConsumerWidget {
     final authState = ref.watch(authControllerProvider);
     final syncStatusAsync = ref.watch(syncStatusProvider);
     final prefsAsync = ref.watch(userPreferencesProvider);
+    final localProfile = ref.watch(localProfileProvider).valueOrNull;
+
+    final displayName = localProfile?.displayName ??
+        authState.session?.user.displayName ??
+        authState.session?.user.email ??
+        'Mode Offline Lokal';
+    final avatarPath = localProfile?.avatarLocalPath;
 
     return ListView(
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
@@ -114,19 +248,53 @@ class ProfileScreen extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Akun & Autentikasi', style: AppTypography.title),
-              const SizedBox(height: AppSpacing.xs),
-              Text(
-                authState.session?.user.displayName ??
-                    authState.session?.user.email ??
-                    'Mode Offline Lokal',
-                style: AppTypography.body,
+              Row(
+                children: [
+                  CircleAvatar(
+                    radius: 26,
+                    backgroundColor: AppColors.surfaceElevated,
+                    backgroundImage:
+                        avatarPath != null && File(avatarPath).existsSync()
+                            ? FileImage(File(avatarPath))
+                            : null,
+                    child: avatarPath == null || !File(avatarPath).existsSync()
+                        ? const Icon(
+                            Icons.person_outline_rounded,
+                            color: AppColors.textSecondary,
+                          )
+                        : null,
+                  ),
+                  const SizedBox(width: AppSpacing.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Akun & Autentikasi',
+                          style: AppTypography.title,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(displayName, style: AppTypography.body),
+                        if (authState.session?.user.email != null)
+                          Text(
+                            authState.session!.user.email,
+                            style: AppTypography.caption,
+                          ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Edit Profil',
+                    icon: const Icon(Icons.edit_outlined),
+                    onPressed: () => _showEditProfileDialog(
+                      context,
+                      ref,
+                      currentName: displayName,
+                      currentAvatarPath: avatarPath,
+                    ),
+                  ),
+                ],
               ),
-              if (authState.session?.user.email != null)
-                Text(
-                  authState.session!.user.email,
-                  style: AppTypography.bodySecondary,
-                ),
               const SizedBox(height: AppSpacing.md),
               if (authState.isAuthenticated)
                 AppButton(
@@ -156,8 +324,10 @@ class ProfileScreen extends ConsumerWidget {
             data: (status) => Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Sinkronisasi Offline-First',
-                    style: AppTypography.title),
+                const Text(
+                  'Sinkronisasi Offline-First',
+                  style: AppTypography.title,
+                ),
                 const SizedBox(height: AppSpacing.xs),
                 Text(
                   'Fase: ${status.phase.name} · Antrean Outbox: ${status.pendingCount} · Konflik: ${status.conflictCount}',
@@ -195,8 +365,25 @@ class ProfileScreen extends ConsumerWidget {
             data: (prefs) => Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Preferensi, AI & Privasi',
-                    style: AppTypography.title),
+                const Text(
+                  'Preferensi, AI & Privasi',
+                  style: AppTypography.title,
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Mode Hitam True AMOLED'),
+                  subtitle: const Text(
+                    'Latar hitam pekat (#000000) hemat baterai OLED.',
+                    style: AppTypography.caption,
+                  ),
+                  value: prefs.themeMode == 'amoled',
+                  onChanged: (v) async {
+                    await ref.read(accountRepositoryProvider).savePreferences(
+                          prefs.copyWith(themeMode: v ? 'amoled' : 'dark'),
+                        );
+                    _refresh(ref);
+                  },
+                ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Aktifkan AI Stylist'),

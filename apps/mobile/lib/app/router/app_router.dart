@@ -141,8 +141,11 @@ GoRouter createAppRouter({String initialLocation = AppRoutes.home}) {
   );
 }
 
+final initialRouteProvider = Provider<String>((ref) => AppRoutes.home);
+
 final appRouterProvider = Provider<GoRouter>((ref) {
-  final router = createAppRouter();
+  final initialLocation = ref.watch(initialRouteProvider);
+  final router = createAppRouter(initialLocation: initialLocation);
   ref.onDispose(router.dispose);
   return router;
 });

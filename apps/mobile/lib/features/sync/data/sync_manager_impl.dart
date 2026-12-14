@@ -15,17 +15,23 @@ class SyncManagerImpl implements SyncManager {
     required ConnectivityService connectivity,
     required String deviceId,
     IdempotencyKeyGenerator? keyGenerator,
+    Future<void> Function(List<SyncPullChange> changes)? onPullChanges,
+    Future<void> Function()? onAfterSync,
   })  : _store = store,
         _transport = transport,
         _connectivity = connectivity,
         _deviceId = deviceId,
-        _keyGenerator = keyGenerator ?? IdempotencyKeyGenerator();
+        _keyGenerator = keyGenerator ?? IdempotencyKeyGenerator(),
+        _onPullChanges = onPullChanges,
+        _onAfterSync = onAfterSync;
 
   final DriftSyncOutboxStore _store;
   final SyncTransport _transport;
   final ConnectivityService _connectivity;
   final String _deviceId;
   final IdempotencyKeyGenerator _keyGenerator;
+  final Future<void> Function(List<SyncPullChange> changes)? _onPullChanges;
+  final Future<void> Function()? _onAfterSync;
   final _logger = AppLogger.scoped('SyncManager');
   final _controller = StreamController<SyncStatusSnapshot>.broadcast();
 
@@ -125,9 +131,22 @@ class SyncManagerImpl implements SyncManager {
         }
       }
 
-      // Pull incremental server changes using persisted change cursor
-      final pullRes = await _transport.pull(cursor: latestCursor);
-      latestCursor = pullRes.cursor;
+      // Pull incremental server changes across pages & apply to local Drift tables
+      var pages = 0;
+      var hasMore = true;
+      while (hasMore && pages < 20) {
+        final pullRes = await _transport.pull(cursor: latestCursor);
+        if (pullRes.changes.isNotEmpty && _onPullChanges != null) {
+          await _onPullChanges(pullRes.changes);
+        }
+        latestCursor = pullRes.cursor;
+        hasMore = pullRes.hasMore;
+        pages += 1;
+      }
+
+      if (_onAfterSync != null) {
+        await _onAfterSync();
+      }
 
       final remainingConflicts = await _store.getConflicts();
       final finalPhase = remainingConflicts.isNotEmpty

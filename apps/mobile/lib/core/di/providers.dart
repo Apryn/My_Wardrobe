@@ -14,6 +14,7 @@ import '../../features/auth/presentation/auth_controller.dart';
 import '../../features/avatar/data/drift_avatar_repository.dart';
 import '../../features/database/app_database.dart';
 import '../../features/database/database_connection.dart';
+import '../../features/media/data/cloud_media_upload_worker.dart';
 import '../../features/media/data/cloud_storage_client.dart';
 import '../../features/media/data/image_picker_adapter.dart';
 import '../../features/media/data/image_processing_pipeline.dart';
@@ -22,6 +23,7 @@ import '../../features/media/domain/image_picker_gateway.dart';
 import '../../features/outfits/data/drift_outfit_repository.dart';
 import '../../features/packing/data/drift_packing_repository.dart';
 import '../../features/sync/data/drift_sync_outbox_store.dart';
+import '../../features/sync/data/drift_sync_pull_applier.dart';
 import '../../features/sync/data/http_sync_transport.dart';
 import '../../features/sync/data/sync_manager_impl.dart';
 import '../../features/sync/domain/sync_manager.dart';
@@ -216,8 +218,27 @@ final userPreferencesProvider = FutureProvider<UserPreferencesEntity>((ref) {
   return ref.watch(accountRepositoryProvider).getPreferences();
 });
 
+final localProfileProvider = FutureProvider<LocalProfileEntity?>((ref) {
+  ref.watch(wardrobeRefreshTickProvider);
+  return ref.watch(accountRepositoryProvider).getLocalProfile();
+});
+
 final syncOutboxStoreProvider = Provider<DriftSyncOutboxStore>((ref) {
   return DriftSyncOutboxStore(ref.watch(appDatabaseProvider));
+});
+
+final syncPullApplierProvider = Provider<DriftSyncPullApplier>((ref) {
+  return DriftSyncPullApplier(ref.watch(appDatabaseProvider));
+});
+
+final cloudMediaUploadWorkerProvider = Provider<CloudMediaUploadWorker>((ref) {
+  final storage = ref.watch(secureSessionStorageProvider);
+  return CloudMediaUploadWorker(
+    db: ref.watch(appDatabaseProvider),
+    storageClient: ref.watch(cloudStorageClientProvider),
+    connectivity: ref.watch(connectivityServiceProvider),
+    accessTokenProvider: () async => (await storage.readSession())?.accessToken,
+  );
 });
 
 final syncTransportProvider = Provider<SyncTransport>((ref) {
@@ -230,11 +251,19 @@ final syncTransportProvider = Provider<SyncTransport>((ref) {
 });
 
 final syncManagerProvider = Provider<SyncManager>((ref) {
+  final applier = ref.watch(syncPullApplierProvider);
+  final mediaWorker = ref.watch(cloudMediaUploadWorkerProvider);
   final manager = SyncManagerImpl(
     store: ref.watch(syncOutboxStoreProvider),
     transport: ref.watch(syncTransportProvider),
     connectivity: ref.watch(connectivityServiceProvider),
     deviceId: 'local-device',
+    onPullChanges: (changes) async {
+      await applier.applyChanges(changes);
+    },
+    onAfterSync: () async {
+      await mediaWorker.uploadPendingMedia();
+    },
   );
   ref.onDispose(manager.dispose);
   return manager;

@@ -9,6 +9,7 @@ import '../core/config/app_environment.dart';
 import '../core/di/providers.dart';
 import '../core/logging/app_logger.dart';
 import 'app.dart';
+import 'router/app_router.dart';
 
 Future<void> bootstrap({
   List<Override> overrides = const [],
@@ -34,9 +35,33 @@ Future<void> bootstrap({
     return true;
   };
 
+  // Pre-check onboarding completion so first-time users see onboarding cleanly.
+  String initialRoute = AppRoutes.home;
+  final probeContainer = ProviderContainer(
+    overrides: [
+      appEnvironmentProvider.overrideWithValue(env),
+      ...overrides,
+    ],
+  );
+  try {
+    final prefs =
+        await probeContainer.read(accountRepositoryProvider).getPreferences();
+    initialRoute =
+        prefs.onboardingCompleted ? AppRoutes.home : AppRoutes.onboarding;
+  } catch (err, st) {
+    AppLogger.warning(
+      'Could not pre-read onboarding preference; defaulting to Home',
+      err,
+      st,
+    );
+  } finally {
+    probeContainer.dispose();
+  }
+
   final container = ProviderContainer(
     overrides: [
       appEnvironmentProvider.overrideWithValue(env),
+      initialRouteProvider.overrideWithValue(initialRoute),
       ...overrides,
     ],
   );

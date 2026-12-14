@@ -1,10 +1,22 @@
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
+import 'package:http/http.dart' as http;
 
+import '../../../core/logging/app_logger.dart';
 import '../../auth/domain/secure_session_storage.dart';
 import '../../database/app_database.dart';
 import '../../media/data/local_media_directory_service.dart';
+
+class LocalProfileEntity {
+  const LocalProfileEntity({
+    required this.displayName,
+    this.avatarLocalPath,
+  });
+
+  final String displayName;
+  final String? avatarLocalPath;
+}
 
 class UserPreferencesEntity {
   const UserPreferencesEntity({
@@ -53,15 +65,20 @@ class DriftAccountRepository {
     required AppDatabase db,
     required SecureSessionStorage secureStorage,
     required LocalMediaManager mediaManager,
+    http.Client? httpClient,
   })  : _db = db,
         _secureStorage = secureStorage,
-        _mediaManager = mediaManager;
+        _mediaManager = mediaManager,
+        _http = httpClient ?? http.Client();
 
   final AppDatabase _db;
   final SecureSessionStorage _secureStorage;
   final LocalMediaManager _mediaManager;
+  final http.Client _http;
+  final _logger = AppLogger.scoped('AccountRepository');
 
   static const _prefsKey = 'default';
+  static const _localProfileId = 'local-profile';
 
   static const String privacyPolicyText = '''
 My Wardrobe — Kebijakan Privasi (v1.0.0)
@@ -81,6 +98,64 @@ My Wardrobe — Syarat & Ketentuan (v1.0.0)
 3. Estimasi Visual 3D: Proporsi tinggi dan berat pada Avatar 3D hanya merupakan representasi visual perkiraan, bukan jaminan ukuran tubuh atau kecocokan pakaian.
 4. Tanggung Jawab Data: Anda memegang kendali penuh atas data yang Anda masukkan, ekspor, atau hapus.
 ''';
+
+  Future<LocalProfileEntity?> getLocalProfile() async {
+    final row = await (_db.select(_db.profiles)
+          ..where((t) => t.id.equals(_localProfileId) & t.deletedAt.isNull()))
+        .getSingleOrNull();
+    if (row == null) return null;
+    return LocalProfileEntity(
+      displayName: row.displayName ?? 'Pengguna My Wardrobe',
+      avatarLocalPath: row.avatarUrl,
+    );
+  }
+
+  Future<LocalProfileEntity> saveLocalProfile({
+    required String displayName,
+    String? avatarLocalPath,
+    String? apiBaseUrl,
+    bool isOnline = false,
+  }) async {
+    final now = DateTime.now().toUtc();
+    final session = await _secureStorage.readSession();
+    final email = session?.user.email ?? 'offline@mywardrobe.local';
+
+    await _db.into(_db.profiles).insertOnConflictUpdate(
+          ProfilesCompanion.insert(
+            id: _localProfileId,
+            email: email,
+            displayName: Value(displayName.trim()),
+            avatarUrl: Value(avatarLocalPath),
+            updatedAt: Value(now),
+            deletedAt: const Value(null),
+          ),
+        );
+
+    if (isOnline &&
+        apiBaseUrl != null &&
+        session != null &&
+        session.accessToken.isNotEmpty) {
+      try {
+        await _http
+            .patch(
+              Uri.parse('$apiBaseUrl/v1/account/profile'),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ${session.accessToken}',
+              },
+              body: jsonEncode({'displayName': displayName.trim()}),
+            )
+            .timeout(const Duration(seconds: 10));
+      } catch (err, st) {
+        _logger.warning('Remote profile update deferred', err, st);
+      }
+    }
+
+    return LocalProfileEntity(
+      displayName: displayName.trim(),
+      avatarLocalPath: avatarLocalPath,
+    );
+  }
 
   Future<UserPreferencesEntity> getPreferences() async {
     final row = await (_db.select(_db.userPreferences)
@@ -163,6 +238,44 @@ My Wardrobe — Syarat & Ketentuan (v1.0.0)
       ],
     };
     return const JsonEncoder.withIndent('  ').convert(payload);
+  }
+
+  /// Calls backend `POST /v1/account/delete` when online & authenticated,
+  /// then wipes all local SQLite data, private media files, and secure tokens.
+  Future<bool> deleteAccountWithBackendSync({
+    required String apiBaseUrl,
+    required bool isOnline,
+  }) async {
+    var remoteDeleted = false;
+    final session = await _secureStorage.readSession();
+    if (isOnline && session != null && session.accessToken.isNotEmpty) {
+      try {
+        final res = await _http
+            .post(
+              Uri.parse('$apiBaseUrl/v1/account/delete'),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ${session.accessToken}',
+              },
+              body: jsonEncode({
+                'confirmPhrase': 'DELETE MY ACCOUNT',
+                'immediate': true,
+                'reason': 'User requested deletion from mobile app',
+              }),
+            )
+            .timeout(const Duration(seconds: 15));
+        remoteDeleted = res.statusCode >= 200 && res.statusCode < 300;
+      } catch (err, st) {
+        _logger.warning(
+          'Backend account deletion call failed; proceeding with local wipe',
+          err,
+          st,
+        );
+      }
+    }
+
+    await deleteAllLocalUserData();
+    return remoteDeleted;
   }
 
   Future<void> deleteAllLocalUserData() async {
