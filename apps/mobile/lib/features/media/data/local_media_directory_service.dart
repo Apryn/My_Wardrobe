@@ -13,14 +13,24 @@ abstract interface class LocalMediaManager {
   Future<StoredLocalMedia?> pickAndStore({
     required MediaPickSource source,
     String? itemId,
+    double? cropAspectRatio,
+  });
+
+  Future<List<StoredLocalMedia>> pickMultipleAndStore({
+    String? itemId,
+    double? cropAspectRatio,
   });
 
   Future<StoredLocalMedia> processAndStore({
     required PickedImageFile pickedFile,
     String? itemId,
+    double? cropAspectRatio,
+    int sortOrder = 0,
+    bool isPrimary = false,
   });
 
   Future<List<StoredLocalMedia>> listStoredMedia();
+  Future<List<StoredLocalMedia>> listMediaForItem(String itemId);
   Future<void> deleteLocalMedia(String mediaId);
 }
 
@@ -61,18 +71,49 @@ class LocalMediaDirectoryService implements LocalMediaManager {
   Future<StoredLocalMedia?> pickAndStore({
     required MediaPickSource source,
     String? itemId,
+    double? cropAspectRatio,
   }) async {
     final picked = await _picker.pickImage(source);
     if (picked == null) return null;
-    return processAndStore(pickedFile: picked, itemId: itemId);
+    return processAndStore(
+      pickedFile: picked,
+      itemId: itemId,
+      cropAspectRatio: cropAspectRatio,
+    );
+  }
+
+  @override
+  Future<List<StoredLocalMedia>> pickMultipleAndStore({
+    String? itemId,
+    double? cropAspectRatio,
+  }) async {
+    final files = await _picker.pickMultipleImages();
+    final stored = <StoredLocalMedia>[];
+    for (var i = 0; i < files.length; i++) {
+      final saved = await processAndStore(
+        pickedFile: files[i],
+        itemId: itemId,
+        cropAspectRatio: cropAspectRatio,
+        sortOrder: i,
+        isPrimary: i == 0,
+      );
+      stored.add(saved);
+    }
+    return stored;
   }
 
   @override
   Future<StoredLocalMedia> processAndStore({
     required PickedImageFile pickedFile,
     String? itemId,
+    double? cropAspectRatio,
+    int sortOrder = 0,
+    bool isPrimary = false,
   }) async {
-    final processed = _pipeline.validateAndProcess(pickedFile);
+    final processed = _pipeline.validateAndProcess(
+      pickedFile,
+      cropAspectRatio: cropAspectRatio,
+    );
     final (originalsDir, thumbnailsDir) = await _ensureDirectories();
 
     final originalFile =
@@ -96,6 +137,8 @@ class LocalMediaDirectoryService implements LocalMediaManager {
             height: Value(processed.height),
             checksumSha256: processed.checksumSha256,
             uploadState: Value(MediaUploadState.pending.name),
+            sortOrder: Value(sortOrder),
+            isPrimary: Value(isPrimary),
             createdAt: Value(now),
             updatedAt: Value(now),
           ),
@@ -120,6 +163,33 @@ class LocalMediaDirectoryService implements LocalMediaManager {
     final rows = await (_db.select(_db.localMediaMetadata)
           ..where((t) => t.deletedAt.isNull())
           ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]))
+        .get();
+    return [
+      for (final row in rows)
+        StoredLocalMedia(
+          id: row.id,
+          itemId: row.itemId,
+          localPath: row.localPath,
+          thumbnailPath: row.thumbnailPath ?? '',
+          remoteObjectKey: row.remoteObjectKey,
+          mimeType: row.mimeType,
+          byteSize: row.byteSize,
+          width: row.width ?? 0,
+          height: row.height ?? 0,
+          checksumSha256: row.checksumSha256,
+          uploadState: MediaUploadState.values.firstWhere(
+            (s) => s.name == row.uploadState,
+            orElse: () => MediaUploadState.pending,
+          ),
+        ),
+    ];
+  }
+
+  @override
+  Future<List<StoredLocalMedia>> listMediaForItem(String itemId) async {
+    final rows = await (_db.select(_db.localMediaMetadata)
+          ..where((t) => t.itemId.equals(itemId) & t.deletedAt.isNull())
+          ..orderBy([(t) => OrderingTerm.asc(t.sortOrder)]))
         .get();
     return [
       for (final row in rows)

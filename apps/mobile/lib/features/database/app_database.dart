@@ -241,8 +241,8 @@ class AvatarProfiles extends Table {
   TextColumn get mode => text().withDefault(const Constant('preset'))();
   TextColumn get presetId =>
       text().withDefault(const Constant('minimal_neutral_01'))();
-  TextColumn get modelAssetPath =>
-      text().withDefault(const Constant('assets/models/avatar_minimal_v1.glb'))();
+  TextColumn get modelAssetPath => text()
+      .withDefault(const Constant('assets/models/avatar_minimal_v1.glb'))();
   TextColumn get skinToneHex => text().withDefault(const Constant('#D8B49A'))();
   TextColumn get hairStyle =>
       text().withDefault(const Constant('short_clean'))();

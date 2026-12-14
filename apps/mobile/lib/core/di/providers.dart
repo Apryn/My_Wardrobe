@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../features/account/data/drift_account_repository.dart';
+import '../../features/ai/data/mobile_ai_stylist_service.dart';
 import '../../features/auth/data/auth_api_client.dart';
 import '../../features/auth/data/auth_repository_impl.dart';
 import '../../features/auth/data/flutter_secure_session_storage.dart';
@@ -9,6 +11,7 @@ import '../../features/auth/domain/auth_repository.dart';
 import '../../features/auth/domain/google_sign_in_gateway.dart';
 import '../../features/auth/domain/secure_session_storage.dart';
 import '../../features/auth/presentation/auth_controller.dart';
+import '../../features/avatar/data/drift_avatar_repository.dart';
 import '../../features/database/app_database.dart';
 import '../../features/database/database_connection.dart';
 import '../../features/media/data/cloud_storage_client.dart';
@@ -16,7 +19,10 @@ import '../../features/media/data/image_picker_adapter.dart';
 import '../../features/media/data/image_processing_pipeline.dart';
 import '../../features/media/data/local_media_directory_service.dart';
 import '../../features/media/domain/image_picker_gateway.dart';
+import '../../features/outfits/data/drift_outfit_repository.dart';
+import '../../features/packing/data/drift_packing_repository.dart';
 import '../../features/sync/data/drift_sync_outbox_store.dart';
+import '../../features/sync/data/http_sync_transport.dart';
 import '../../features/sync/data/sync_manager_impl.dart';
 import '../../features/sync/domain/sync_manager.dart';
 import '../../features/sync/domain/sync_models.dart';
@@ -75,8 +81,49 @@ final wardrobeRepositoryProvider = Provider<WardrobeRepository>((ref) {
   return DriftWardrobeRepository(ref.watch(appDatabaseProvider));
 });
 
-final wardrobeItemsProvider = FutureProvider<List<ClothingItem>>((ref) {
-  return ref.watch(wardrobeRepositoryProvider).listClothingItems();
+final wardrobeFilterProvider = StateProvider<WardrobeFilter>((ref) {
+  return const WardrobeFilter();
+});
+
+final wardrobeRefreshTickProvider = StateProvider<int>((ref) => 0);
+
+final wardrobeDashboardProvider =
+    FutureProvider<WardrobeDashboardData>((ref) async {
+  ref.watch(wardrobeRefreshTickProvider);
+  final repo = ref.watch(wardrobeRepositoryProvider);
+  await repo.ensureDefaultTaxonomySeeded();
+  return repo.getDashboardData();
+});
+
+final wardrobeLocationsProvider =
+    FutureProvider<List<WardrobeLocation>>((ref) async {
+  ref.watch(wardrobeRefreshTickProvider);
+  final repo = ref.watch(wardrobeRepositoryProvider);
+  await repo.ensureDefaultTaxonomySeeded();
+  return repo.listLocations();
+});
+
+final wardrobeCategoriesProvider =
+    FutureProvider<List<WardrobeCategory>>((ref) async {
+  ref.watch(wardrobeRefreshTickProvider);
+  final repo = ref.watch(wardrobeRepositoryProvider);
+  await repo.ensureDefaultTaxonomySeeded();
+  return repo.listCategories();
+});
+
+final wardrobeColorsProvider = FutureProvider<List<WardrobeColor>>((ref) async {
+  ref.watch(wardrobeRefreshTickProvider);
+  final repo = ref.watch(wardrobeRepositoryProvider);
+  await repo.ensureDefaultTaxonomySeeded();
+  return repo.listColors();
+});
+
+final wardrobeItemsProvider = FutureProvider<List<ClothingItem>>((ref) async {
+  ref.watch(wardrobeRefreshTickProvider);
+  final filter = ref.watch(wardrobeFilterProvider);
+  final repo = ref.watch(wardrobeRepositoryProvider);
+  await repo.ensureDefaultTaxonomySeeded();
+  return repo.listClothingItems(filter: filter);
 });
 
 final imagePickerGatewayProvider = Provider<ImagePickerGateway>((ref) {
@@ -101,12 +148,85 @@ final cloudStorageClientProvider = Provider<CloudObjectStorageClient>((ref) {
   return HttpCloudObjectStorageClient(apiBaseUrl: env.apiBaseUrl);
 });
 
+final outfitRepositoryProvider = Provider<DriftOutfitRepository>((ref) {
+  return DriftOutfitRepository(ref.watch(appDatabaseProvider));
+});
+
+final outfitsProvider = FutureProvider<List<OutfitEntity>>((ref) {
+  ref.watch(wardrobeRefreshTickProvider);
+  return ref.watch(outfitRepositoryProvider).listOutfits();
+});
+
+final outfitCalendarProvider = FutureProvider<List<OutfitWearLogEntity>>((ref) {
+  ref.watch(wardrobeRefreshTickProvider);
+  return ref.watch(outfitRepositoryProvider).listWearCalendar();
+});
+
+final aiStylistServiceProvider = Provider<MobileAiStylistService>((ref) {
+  final env = ref.watch(appEnvironmentProvider);
+  final storage = ref.watch(secureSessionStorageProvider);
+  return MobileAiStylistService(
+    db: ref.watch(appDatabaseProvider),
+    wardrobeRepository: ref.watch(wardrobeRepositoryProvider),
+    connectivity: ref.watch(connectivityServiceProvider),
+    apiBaseUrl: env.apiBaseUrl,
+    accessTokenProvider: () async => (await storage.readSession())?.accessToken,
+  );
+});
+
+final aiChatMessagesProvider = FutureProvider<List<AiChatEntry>>((ref) {
+  ref.watch(wardrobeRefreshTickProvider);
+  return ref.watch(aiStylistServiceProvider).listChatMessages();
+});
+
+final avatarRepositoryProvider = Provider<DriftAvatarRepository>((ref) {
+  return DriftAvatarRepository(ref.watch(appDatabaseProvider));
+});
+
+final avatarProfileProvider = FutureProvider<AvatarProfileEntity>((ref) {
+  ref.watch(wardrobeRefreshTickProvider);
+  return ref.watch(avatarRepositoryProvider).getProfile();
+});
+
+final packingRepositoryProvider = Provider<DriftPackingRepository>((ref) {
+  return DriftPackingRepository(ref.watch(appDatabaseProvider));
+});
+
+final packingListsProvider = FutureProvider<List<PackingListEntity>>((ref) {
+  ref.watch(wardrobeRefreshTickProvider);
+  return ref.watch(packingRepositoryProvider).listPackingLists();
+});
+
+final clothingMovementsProvider =
+    FutureProvider<List<ClothingMovementEntity>>((ref) {
+  ref.watch(wardrobeRefreshTickProvider);
+  return ref.watch(packingRepositoryProvider).listMovements();
+});
+
+final accountRepositoryProvider = Provider<DriftAccountRepository>((ref) {
+  return DriftAccountRepository(
+    db: ref.watch(appDatabaseProvider),
+    secureStorage: ref.watch(secureSessionStorageProvider),
+    mediaManager: ref.watch(localMediaManagerProvider),
+  );
+});
+
+final userPreferencesProvider = FutureProvider<UserPreferencesEntity>((ref) {
+  ref.watch(wardrobeRefreshTickProvider);
+  return ref.watch(accountRepositoryProvider).getPreferences();
+});
+
 final syncOutboxStoreProvider = Provider<DriftSyncOutboxStore>((ref) {
   return DriftSyncOutboxStore(ref.watch(appDatabaseProvider));
 });
 
 final syncTransportProvider = Provider<SyncTransport>((ref) {
-  return const NoopSyncTransport();
+  final env = ref.watch(appEnvironmentProvider);
+  final storage = ref.watch(secureSessionStorageProvider);
+  return HttpSyncTransport(
+    apiBaseUrl: env.apiBaseUrl,
+    accessTokenProvider: () async => (await storage.readSession())?.accessToken,
+  );
 });
 
 final syncManagerProvider = Provider<SyncManager>((ref) {
@@ -121,5 +241,6 @@ final syncManagerProvider = Provider<SyncManager>((ref) {
 });
 
 final syncStatusProvider = FutureProvider<SyncStatusSnapshot>((ref) {
+  ref.watch(wardrobeRefreshTickProvider);
   return ref.watch(syncManagerProvider).getStatus();
 });

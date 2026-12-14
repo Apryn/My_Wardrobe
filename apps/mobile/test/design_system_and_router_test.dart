@@ -1,6 +1,6 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:my_wardrobe/app/app.dart';
 import 'package:my_wardrobe/app/router/app_router.dart';
 import 'package:my_wardrobe/core/design_system/theme/my_wardrobe_theme.dart';
@@ -12,7 +12,8 @@ import 'package:my_wardrobe/core/di/providers.dart';
 import 'package:my_wardrobe/features/database/database_connection.dart';
 
 void main() {
-  group('Tasks 0.2 & 0.3 — Architecture, Router & Dark Design System', () {
+  group('Tasks 0.2, 0.3 & Sprint 7 — 5-Tab Shell, Router & Dark Design System',
+      () {
     testWidgets(
         'Dark minimalist theme and >=48dp touch targets apply consistently',
         (tester) async {
@@ -40,18 +41,17 @@ void main() {
     });
 
     testWidgets(
-        'App shell routes cleanly across compact and large phone widths',
+        '5-tab App shell routes cleanly across compact 360dp phone width',
         (tester) async {
       final db = openInMemoryDatabase();
       addTearDown(db.close);
 
-      // Compact phone width (360x740)
-      tester.view.physicalSize = const Size(360, 740);
+      tester.view.physicalSize = const Size(360, 780);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      final router = createAppRouter(initialLocation: AppRoutes.wardrobe);
+      final router = createAppRouter(initialLocation: AppRoutes.home);
       addTearDown(router.dispose);
 
       await tester.pumpWidget(
@@ -65,22 +65,30 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Your wardrobe is ready'), findsOneWidget);
+      // Tab 1: Home Dashboard
+      expect(find.text('Total Pakaian'), findsOneWidget);
+      expect(find.text('Di Mess'), findsOneWidget);
+      expect(find.text('Di Rumah'), findsOneWidget);
 
-      // Navigate to Settings tab via bottom navigation bar
-      await tester.tap(find.text('Settings'));
+      // Tab 2: Wardrobe
+      await tester.tap(find.text('Wardrobe'));
       await tester.pumpAndSettle();
-      expect(find.text('Synchronization'), findsOneWidget);
+      expect(find.text('Semua Lokasi'), findsOneWidget);
 
-      // Navigate to Login screen
-      await tester.tap(find.text('Sign in with Google'));
+      // Tab 3: Add
+      await tester.tap(find.text('Add'));
       await tester.pumpAndSettle();
-      expect(find.text('Continue with Google'), findsOneWidget);
+      expect(find.text('Foto Pakaian'), findsOneWidget);
 
-      // Navigate back offline to Wardrobe
-      await tester.tap(find.text('Explore Offline Mode'));
+      // Tab 4: Outfits
+      await tester.tap(find.text('Outfits'));
       await tester.pumpAndSettle();
-      expect(find.text('Your wardrobe is ready'), findsOneWidget);
+      expect(find.text('Koleksi'), findsOneWidget);
+
+      // Tab 5: Profile
+      await tester.tap(find.text('Profile'));
+      await tester.pumpAndSettle();
+      expect(find.text('Akun & Autentikasi'), findsOneWidget);
     });
   });
 }

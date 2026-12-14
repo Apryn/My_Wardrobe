@@ -25,4 +25,21 @@ class ImagePickerAdapter implements ImagePickerGateway {
       mimeType: xFile.mimeType,
     );
   }
+
+  @override
+  Future<List<PickedImageFile>> pickMultipleImages() async {
+    final xFiles = await _picker.pickMultiImage();
+    final results = <PickedImageFile>[];
+    for (final xFile in xFiles) {
+      final bytes = await xFile.readAsBytes();
+      results.add(
+        PickedImageFile(
+          name: xFile.name,
+          bytes: bytes,
+          mimeType: xFile.mimeType,
+        ),
+      );
+    }
+    return results;
+  }
 }

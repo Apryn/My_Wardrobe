@@ -19,7 +19,15 @@ enum SyncEntityType {
   category,
   color,
   clothingItem,
-  media;
+  media,
+  outfit,
+  outfitItem,
+  outfitLog,
+  avatarProfile,
+  packingList,
+  packingItem,
+  clothingMovement,
+  userPreferences;
 
   String get wireName => switch (this) {
         SyncEntityType.profile => 'profile',
@@ -28,6 +36,14 @@ enum SyncEntityType {
         SyncEntityType.color => 'color',
         SyncEntityType.clothingItem => 'clothing_item',
         SyncEntityType.media => 'media',
+        SyncEntityType.outfit => 'outfit',
+        SyncEntityType.outfitItem => 'outfit_item',
+        SyncEntityType.outfitLog => 'outfit_log',
+        SyncEntityType.avatarProfile => 'avatar_profile',
+        SyncEntityType.packingList => 'packing_list',
+        SyncEntityType.packingItem => 'packing_item',
+        SyncEntityType.clothingMovement => 'clothing_movement',
+        SyncEntityType.userPreferences => 'user_preferences',
       };
 
   static SyncEntityType fromWireName(String value) {

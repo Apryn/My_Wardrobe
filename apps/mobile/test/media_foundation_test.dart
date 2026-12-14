@@ -22,6 +22,10 @@ class _FakeImagePickerGateway implements ImagePickerGateway {
 
   @override
   Future<PickedImageFile?> pickImage(MediaPickSource source) async => file;
+
+  @override
+  Future<List<PickedImageFile>> pickMultipleImages() async =>
+      file != null ? [file!] : const [];
 }
 
 Uint8List _createSampleJpeg({

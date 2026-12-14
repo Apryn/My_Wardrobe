@@ -61,6 +61,7 @@ class ImageProcessingPipeline {
   ProcessedMediaAsset validateAndProcess(
     PickedImageFile picked, {
     String? mediaId,
+    double? cropAspectRatio,
   }) {
     final bytes = picked.bytes;
     if (bytes.isEmpty) {
@@ -91,7 +92,10 @@ class ImageProcessingPipeline {
     }
 
     // Apply EXIF orientation so portrait/landscape photos always render upright.
-    final oriented = img.bakeOrientation(decoded);
+    var oriented = img.bakeOrientation(decoded);
+    if (cropAspectRatio != null && cropAspectRatio > 0) {
+      oriented = _centerCrop(oriented, cropAspectRatio);
+    }
 
     final normalized = _resizeToFit(oriented, config.maxDimension);
     final thumbnail = _resizeToFit(oriented, config.thumbnailMaxDimension);
@@ -132,6 +136,26 @@ class ImageProcessingPipeline {
       source,
       height: maxEdge,
       interpolation: img.Interpolation.linear,
+    );
+  }
+
+  img.Image _centerCrop(img.Image source, double aspectRatio) {
+    final currentRatio = source.width / source.height;
+    int cropWidth = source.width;
+    int cropHeight = source.height;
+    if (currentRatio > aspectRatio) {
+      cropWidth = (source.height * aspectRatio).round();
+    } else if (currentRatio < aspectRatio) {
+      cropHeight = (source.width / aspectRatio).round();
+    }
+    final x = ((source.width - cropWidth) / 2).round();
+    final y = ((source.height - cropHeight) / 2).round();
+    return img.copyCrop(
+      source,
+      x: x,
+      y: y,
+      width: cropWidth.clamp(1, source.width),
+      height: cropHeight.clamp(1, source.height),
     );
   }
 }
