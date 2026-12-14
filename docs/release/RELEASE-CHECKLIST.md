@@ -2,7 +2,7 @@
 
 **Target Platforms:** Google Play Store (Android) & Apple App Store (iOS)  
 **Final Application ID / Bundle ID:** `com.mywardrobe.app` (Dev flavor: `com.mywardrobe.app.dev`)  
-**Current Version:** `1.0.0+1` (bump `pubspec.yaml` before final signed upload)  
+**Current Version:** `0.1.0+1` (bump `pubspec.yaml` to `1.0.0+1` before final signed upload)  
 **Submission Policy:** **DO NOT** submit to Google Play or App Store without explicit Product Owner approval.
 
 ---
