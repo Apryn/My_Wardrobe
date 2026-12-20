@@ -5,11 +5,31 @@ import type { DatabaseClient, QueryExecutor, QueryResult, QueryResultRow } from 
 export class PostgresDatabaseClient implements DatabaseClient {
   private readonly pool: Pool;
 
-  constructor(config: Pick<AppConfig, 'DATABASE_URL' | 'DATABASE_POOL_MAX' | 'DATABASE_SSL'>) {
+  constructor(
+    config: Pick<
+      AppConfig,
+      | 'DATABASE_URL'
+      | 'DATABASE_POOL_MAX'
+      | 'DATABASE_SSL'
+      | 'DATABASE_SSL_CA'
+      | 'DATABASE_SSL_REJECT_UNAUTHORIZED'
+      | 'NODE_ENV'
+      | 'APP_ENV'
+    >,
+  ) {
+    const isProduction = config.NODE_ENV === 'production' || config.APP_ENV === 'production';
+    const rejectUnauthorized = isProduction ? true : config.DATABASE_SSL_REJECT_UNAUTHORIZED;
+    const sslConfig = config.DATABASE_SSL
+      ? {
+          rejectUnauthorized,
+          ...(config.DATABASE_SSL_CA.trim().length > 0 ? { ca: config.DATABASE_SSL_CA } : {}),
+        }
+      : undefined;
+
     this.pool = new Pool({
       connectionString: config.DATABASE_URL,
       max: config.DATABASE_POOL_MAX,
-      ssl: config.DATABASE_SSL ? { rejectUnauthorized: false } : undefined,
+      ssl: sslConfig,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 5_000,
     });
@@ -28,6 +48,7 @@ export class PostgresDatabaseClient implements DatabaseClient {
 
   async withTransaction<T>(fn: (tx: QueryExecutor) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
+    let rollbackFailed = false;
     try {
       await client.query('BEGIN');
       const executor: QueryExecutor = {
@@ -40,10 +61,14 @@ export class PostgresDatabaseClient implements DatabaseClient {
       await client.query('COMMIT');
       return output;
     } catch (err) {
-      await client.query('ROLLBACK');
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        rollbackFailed = true;
+      }
       throw err;
     } finally {
-      client.release();
+      client.release(rollbackFailed);
     }
   }
 

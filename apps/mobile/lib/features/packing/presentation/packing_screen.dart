@@ -32,84 +32,125 @@ class _PackingScreenState extends ConsumerState<PackingScreen> {
     final nameCtrl = TextEditingController();
     final destCtrl = TextEditingController();
     final selectedIds = <String>{};
+    String? modalError;
 
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => AlertDialog(
-          backgroundColor: AppColors.surfaceElevated,
-          title: const Text('Buat Packing List'),
-          content: SizedBox(
-            width: 360,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  AppTextField(
-                    controller: nameCtrl,
-                    label: 'Nama Perjalanan *',
-                    hintText: 'Pulang ke Rumah / Dinas',
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                  AppTextField(
-                    controller: destCtrl,
-                    label: 'Tujuan',
-                    hintText: 'Rumah / Bandung',
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  const Text('Pilih Pakaian:', style: AppTypography.label),
-                  const SizedBox(height: AppSpacing.xs),
-                  Wrap(
-                    spacing: AppSpacing.xs,
-                    runSpacing: AppSpacing.xs,
-                    children: [
-                      for (final item in items)
-                        FilterChip(
-                          label: Text(item.name),
-                          selected: selectedIds.contains(item.id),
-                          onSelected: (sel) {
-                            setModalState(() {
-                              if (sel) {
-                                selectedIds.add(item.id);
-                              } else {
-                                selectedIds.remove(item.id);
-                              }
-                            });
-                          },
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setModalState) => AlertDialog(
+            backgroundColor: AppColors.surfaceElevated,
+            title: const Text('Buat Packing List'),
+            content: SizedBox(
+              width: 360,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (modalError != null) ...[
+                      Semantics(
+                        liveRegion: true,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(
+                              Icons.error_outline_rounded,
+                              size: 16,
+                              color: AppColors.danger,
+                            ),
+                            const SizedBox(width: AppSpacing.xs),
+                            Expanded(
+                              child: Text(
+                                modalError!,
+                                style: AppTypography.caption
+                                    .copyWith(color: AppColors.danger),
+                              ),
+                            ),
+                          ],
                         ),
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
                     ],
-                  ),
-                ],
+                    AppTextField(
+                      controller: nameCtrl,
+                      label: 'Nama Perjalanan *',
+                      hintText: 'Pulang ke Rumah / Dinas',
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    AppTextField(
+                      controller: destCtrl,
+                      label: 'Tujuan',
+                      hintText: 'Rumah / Bandung',
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    const Text('Pilih Pakaian:', style: AppTypography.label),
+                    const SizedBox(height: AppSpacing.xs),
+                    Wrap(
+                      spacing: AppSpacing.xs,
+                      runSpacing: AppSpacing.xs,
+                      children: [
+                        for (final item in items)
+                          FilterChip(
+                            label: Text(item.name),
+                            selected: selectedIds.contains(item.id),
+                            onSelected: (sel) {
+                              setModalState(() {
+                                if (sel) {
+                                  selectedIds.add(item.id);
+                                } else {
+                                  selectedIds.remove(item.id);
+                                }
+                              });
+                            },
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Batal'),
-            ),
-            TextButton(
-              onPressed: () async {
-                if (nameCtrl.text.trim().isEmpty || selectedIds.isEmpty) return;
-                await ref.read(packingRepositoryProvider).createPackingList(
-                      name: nameCtrl.text.trim(),
-                      destination: destCtrl.text.trim().isEmpty
-                          ? null
-                          : destCtrl.text.trim(),
-                      originLocationId:
-                          locations.isNotEmpty ? locations.first.id : null,
-                      clothingItemIds: selectedIds.toList(),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Batal'),
+              ),
+              TextButton(
+                onPressed: () async {
+                  if (nameCtrl.text.trim().isEmpty) {
+                    setModalState(
+                      () => modalError = 'Nama perjalanan wajib diisi',
                     );
-                _refresh();
-                if (ctx.mounted) Navigator.of(ctx).pop();
-              },
-              child: const Text('Buat'),
-            ),
-          ],
+                    return;
+                  }
+                  if (selectedIds.isEmpty) {
+                    setModalState(
+                      () => modalError = 'Pilih minimal satu pakaian',
+                    );
+                    return;
+                  }
+                  await ref.read(packingRepositoryProvider).createPackingList(
+                        name: nameCtrl.text.trim(),
+                        destination: destCtrl.text.trim().isEmpty
+                            ? null
+                            : destCtrl.text.trim(),
+                        originLocationId:
+                            locations.isNotEmpty ? locations.first.id : null,
+                        clothingItemIds: selectedIds.toList(),
+                      );
+                  _refresh();
+                  if (ctx.mounted) Navigator.of(ctx).pop();
+                },
+                child: const Text('Buat'),
+              ),
+            ],
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      nameCtrl.dispose();
+      destCtrl.dispose();
+    }
   }
 
   Future<void> _openQuickTransferDialog(
@@ -120,6 +161,7 @@ class _PackingScreenState extends ConsumerState<PackingScreen> {
     if (locations.length < 2 || items.isEmpty) return;
     final selectedIds = <String>{};
     String targetLocationId = locations.last.id;
+    String? modalError;
 
     await showDialog<void>(
       context: context,
@@ -134,6 +176,30 @@ class _PackingScreenState extends ConsumerState<PackingScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (modalError != null) ...[
+                    Semantics(
+                      liveRegion: true,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(
+                            Icons.error_outline_rounded,
+                            size: 16,
+                            color: AppColors.danger,
+                          ),
+                          const SizedBox(width: AppSpacing.xs),
+                          Expanded(
+                            child: Text(
+                              modalError!,
+                              style: AppTypography.caption
+                                  .copyWith(color: AppColors.danger),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                  ],
                   const Text('Tujuan:', style: AppTypography.label),
                   const SizedBox(height: AppSpacing.xs),
                   Wrap(
@@ -182,7 +248,13 @@ class _PackingScreenState extends ConsumerState<PackingScreen> {
             ),
             TextButton(
               onPressed: () async {
-                if (selectedIds.isEmpty) return;
+                if (selectedIds.isEmpty) {
+                  setModalState(
+                    () => modalError =
+                        'Pilih minimal satu pakaian untuk dipindahkan',
+                  );
+                  return;
+                }
                 await ref.read(packingRepositoryProvider).transferClothing(
                       clothingItemIds: selectedIds.toList(),
                       toLocationId: targetLocationId,
@@ -212,30 +284,50 @@ class _PackingScreenState extends ConsumerState<PackingScreen> {
       body: ListView(
         padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: AppButton(
-                  label: 'Packing Baru',
-                  icon: Icons.luggage_rounded,
-                  onPressed: () =>
-                      _openCreatePackingDialog(context, items, locations),
-                ),
-              ),
-              const SizedBox(width: AppSpacing.xs),
-              Expanded(
-                child: AppButton(
-                  label: 'Mess ↔ Rumah',
-                  icon: Icons.swap_horiz_rounded,
-                  variant: AppButtonVariant.secondary,
-                  onPressed: () =>
-                      _openQuickTransferDialog(context, items, locations),
-                ),
-              ),
-            ],
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final stackButtons =
+                  MediaQuery.textScalerOf(context).scale(14) > 20 ||
+                      constraints.maxWidth < 320;
+              final newBtn = AppButton(
+                label: 'Packing Baru',
+                icon: Icons.luggage_rounded,
+                expand: stackButtons,
+                onPressed: () =>
+                    _openCreatePackingDialog(context, items, locations),
+              );
+              final transferBtn = AppButton(
+                label: 'Mess ↔ Rumah',
+                icon: Icons.swap_horiz_rounded,
+                variant: AppButtonVariant.secondary,
+                expand: stackButtons,
+                onPressed: () =>
+                    _openQuickTransferDialog(context, items, locations),
+              );
+              if (stackButtons) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    newBtn,
+                    const SizedBox(height: AppSpacing.xs),
+                    transferBtn,
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: newBtn),
+                  const SizedBox(width: AppSpacing.xs),
+                  Expanded(child: transferBtn),
+                ],
+              );
+            },
           ),
           const SizedBox(height: AppSpacing.lg),
-          const Text('Daftar Packing', style: AppTypography.title),
+          Semantics(
+            header: true,
+            child: const Text('Daftar Packing', style: AppTypography.title),
+          ),
           const SizedBox(height: AppSpacing.xs),
           listsAsync.when(
             loading: () => const AppLoadingView(),
@@ -331,7 +423,11 @@ class _PackingScreenState extends ConsumerState<PackingScreen> {
             },
           ),
           const SizedBox(height: AppSpacing.lg),
-          const Text('Riwayat Perpindahan', style: AppTypography.title),
+          Semantics(
+            header: true,
+            child:
+                const Text('Riwayat Perpindahan', style: AppTypography.title),
+          ),
           const SizedBox(height: AppSpacing.xs),
           movementsAsync.when(
             loading: () => const AppLoadingView(),

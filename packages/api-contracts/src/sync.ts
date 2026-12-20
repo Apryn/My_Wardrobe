@@ -71,10 +71,20 @@ export const SyncPushResponseSchema = z.object({
 export type SyncPushResponse = z.infer<typeof SyncPushResponseSchema>;
 
 export const SyncPullRequestSchema = z.object({
-  cursor: z.string().nullable().optional(),
+  cursor: z
+    .string()
+    .regex(/^\d+$/, 'cursor must be a non-negative integer string')
+    .nullable()
+    .optional(),
   limit: z.number().int().min(1).max(500).default(100),
 });
 export type SyncPullRequest = z.infer<typeof SyncPullRequestSchema>;
+
+export const SyncPullQuerySchema = z.object({
+  cursor: z.string().regex(/^\d+$/, 'cursor must be a non-negative integer string').optional(),
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+});
+export type SyncPullQuery = z.infer<typeof SyncPullQuerySchema>;
 
 export const SyncChangeRecordSchema = z.object({
   sequence: z.number().int().nonnegative(),

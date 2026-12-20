@@ -54,48 +54,57 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
     return ResponsiveShell(
       body: Center(
-        child: AppCard(
-          padding: const EdgeInsets.all(AppSpacing.lg),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 52, color: AppColors.accent),
-              const SizedBox(height: AppSpacing.lg),
-              Text(title,
-                  textAlign: TextAlign.center, style: AppTypography.headline),
-              const SizedBox(height: AppSpacing.sm),
-              Text(
-                description,
-                textAlign: TextAlign.center,
-                style: AppTypography.bodySecondary,
-              ),
-              const SizedBox(height: AppSpacing.xl),
-              Text(
-                'Langkah ${_step + 1} dari ${_slides.length}',
-                style: AppTypography.caption,
-              ),
-              const SizedBox(height: AppSpacing.md),
-              AppButton(
-                label: isLast ? 'Mulai Gunakan My Wardrobe' : 'Lanjut',
-                expand: true,
-                onPressed: () {
-                  if (isLast) {
-                    _finish();
-                  } else {
-                    setState(() => _step += 1);
-                  }
-                },
-              ),
-              if (!isLast) ...[
-                const SizedBox(height: AppSpacing.xs),
-                AppButton(
-                  label: 'Lewati',
-                  variant: AppButtonVariant.ghost,
-                  expand: true,
-                  onPressed: _finish,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+          child: AppCard(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 52, color: AppColors.accent),
+                const SizedBox(height: AppSpacing.lg),
+                Semantics(
+                  header: true,
+                  child: Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    style: AppTypography.headline,
+                  ),
                 ),
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  description,
+                  textAlign: TextAlign.center,
+                  style: AppTypography.bodySecondary,
+                ),
+                const SizedBox(height: AppSpacing.xl),
+                Text(
+                  'Langkah ${_step + 1} dari ${_slides.length}',
+                  style: AppTypography.caption,
+                ),
+                const SizedBox(height: AppSpacing.md),
+                AppButton(
+                  label: isLast ? 'Mulai Gunakan My Wardrobe' : 'Lanjut',
+                  expand: true,
+                  onPressed: () {
+                    if (isLast) {
+                      _finish();
+                    } else {
+                      setState(() => _step += 1);
+                    }
+                  },
+                ),
+                if (!isLast) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  AppButton(
+                    label: 'Lewati',
+                    variant: AppButtonVariant.ghost,
+                    expand: true,
+                    onPressed: _finish,
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

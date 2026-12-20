@@ -33,10 +33,13 @@ class LoginScreen extends ConsumerWidget {
                 color: AppColors.accent,
               ),
               const SizedBox(height: AppSpacing.lg),
-              const Text(
-                'My Wardrobe',
-                textAlign: TextAlign.center,
-                style: AppTypography.display,
+              Semantics(
+                header: true,
+                child: const Text(
+                  'My Wardrobe',
+                  textAlign: TextAlign.center,
+                  style: AppTypography.display,
+                ),
               ),
               const SizedBox(height: AppSpacing.xs),
               const Text(
@@ -51,10 +54,26 @@ class LoginScreen extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (authState.errorMessage != null) ...[
-                      Text(
-                        authState.errorMessage!,
-                        style: AppTypography.bodySecondary.copyWith(
-                          color: AppColors.danger,
+                      Semantics(
+                        liveRegion: true,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(
+                              Icons.error_outline_rounded,
+                              size: 18,
+                              color: AppColors.danger,
+                            ),
+                            const SizedBox(width: AppSpacing.xs),
+                            Expanded(
+                              child: Text(
+                                authState.errorMessage!,
+                                style: AppTypography.bodySecondary.copyWith(
+                                  color: AppColors.danger,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                       const SizedBox(height: AppSpacing.md),

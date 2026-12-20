@@ -35,28 +35,35 @@ class AppTextField extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          label,
-          style: AppTypography.label.copyWith(color: AppColors.textSecondary),
+        ExcludeSemantics(
+          child: Text(
+            label,
+            style: AppTypography.label.copyWith(color: AppColors.textSecondary),
+          ),
         ),
         const SizedBox(height: AppSpacing.xs),
-        ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: AppSizes.minTouchTarget),
-          child: TextField(
-            controller: controller,
-            obscureText: obscureText,
-            keyboardType: keyboardType,
-            textInputAction: textInputAction,
-            onChanged: onChanged,
-            enabled: enabled,
-            style: AppTypography.body,
-            cursorColor: AppColors.accent,
-            decoration: InputDecoration(
-              hintText: hintText,
-              errorText: errorText,
-              prefixIcon: prefixIcon != null
-                  ? Icon(prefixIcon, color: AppColors.textSecondary, size: 20)
-                  : null,
+        Semantics(
+          label: label,
+          textField: true,
+          child: ConstrainedBox(
+            constraints:
+                const BoxConstraints(minHeight: AppSizes.minTouchTarget),
+            child: TextField(
+              controller: controller,
+              obscureText: obscureText,
+              keyboardType: keyboardType,
+              textInputAction: textInputAction,
+              onChanged: onChanged,
+              enabled: enabled,
+              style: AppTypography.body,
+              cursorColor: AppColors.accent,
+              decoration: InputDecoration(
+                hintText: hintText,
+                errorText: errorText,
+                prefixIcon: prefixIcon != null
+                    ? Icon(prefixIcon, color: AppColors.textSecondary, size: 20)
+                    : null,
+              ),
             ),
           ),
         ),

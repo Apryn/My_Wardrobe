@@ -18,6 +18,9 @@ const EnvSchema = z.object({
     ),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(100),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
+  AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(15),
+  AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
+  TRUST_PROXY: z.string().trim().optional().default(''),
 
   DATABASE_URL: z
     .string()
@@ -31,6 +34,11 @@ const EnvSchema = z.object({
     .union([z.boolean(), z.string()])
     .default(false)
     .transform((v) => v === true || v === 'true' || v === '1'),
+  DATABASE_SSL_CA: z.string().optional().default(''),
+  DATABASE_SSL_REJECT_UNAUTHORIZED: z
+    .union([z.boolean(), z.string()])
+    .default(true)
+    .transform((v) => !(v === false || v === 'false' || v === '0')),
 
   GOOGLE_ALLOWED_AUDIENCES: z
     .string()
@@ -102,6 +110,15 @@ export function loadConfig(rawEnv: Record<string, string | undefined> = process.
           code: 'custom',
           path: ['SESSION_JWT_SECRET'],
           message: 'Development placeholder JWT secret is forbidden in production',
+        },
+      ]);
+    }
+    if (config.DATABASE_SSL && !config.DATABASE_SSL_REJECT_UNAUTHORIZED) {
+      throw new ConfigValidationError([
+        {
+          code: 'custom',
+          path: ['DATABASE_SSL_REJECT_UNAUTHORIZED'],
+          message: 'Disabling PostgreSQL TLS certificate verification is forbidden in production',
         },
       ]);
     }

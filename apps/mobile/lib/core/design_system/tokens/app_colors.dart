@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 abstract final class AppColors {
   static const Color pureBlack = Color(0xFF000000);
-  static const Color scrim = Color(0xAA0E0E10);
+  static const Color scrim = Color(0xCC0E0E10);
   static const Color background = Color(0xFF0B0B0D);
   static const Color surface = Color(0xFF141418);
   static const Color surfaceElevated = Color(0xFF1C1C22);

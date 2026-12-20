@@ -31,8 +31,9 @@ export interface AuthRepository {
   softDeleteUser(userId: string): Promise<void>;
   createSession(record: StoredSessionRecord): Promise<void>;
   findActiveSessionByRefreshHash(refreshTokenHash: string): Promise<StoredSessionRecord | null>;
+  findSessionByRefreshHash(refreshTokenHash: string): Promise<StoredSessionRecord | null>;
   consumeActiveSessionByRefreshHash(refreshTokenHash: string): Promise<StoredSessionRecord | null>;
-  isSessionActive(sessionId: string): Promise<boolean>;
+  isSessionActive(sessionId: string, userId: string): Promise<boolean>;
   listActiveSessionsForUser(userId: string): Promise<StoredSessionRecord[]>;
   revokeSessionByRefreshHash(refreshTokenHash: string): Promise<void>;
   revokeSessionById(sessionId: string): Promise<void>;
@@ -119,6 +120,10 @@ export class InMemoryAuthRepository implements AuthRepository {
     return rec;
   }
 
+  async findSessionByRefreshHash(refreshTokenHash: string): Promise<StoredSessionRecord | null> {
+    return this.sessionsByHash.get(refreshTokenHash) ?? null;
+  }
+
   async consumeActiveSessionByRefreshHash(
     refreshTokenHash: string,
   ): Promise<StoredSessionRecord | null> {
@@ -130,10 +135,13 @@ export class InMemoryAuthRepository implements AuthRepository {
     return rec;
   }
 
-  async isSessionActive(sessionId: string): Promise<boolean> {
+  async isSessionActive(sessionId: string, userId: string): Promise<boolean> {
+    if (!this.usersById.has(userId)) {
+      return false;
+    }
     const now = Date.now();
     for (const rec of this.sessionsByHash.values()) {
-      if (rec.id === sessionId) {
+      if (rec.id === sessionId && rec.userId === userId) {
         return rec.revokedAt === null && rec.expiresAt.getTime() > now;
       }
     }
@@ -255,6 +263,7 @@ export class SessionService {
   async verifyAccessToken(token: string): Promise<SessionPrincipal> {
     try {
       const { payload } = await jwtVerify(token, this.secretKey, {
+        algorithms: ['HS256'],
         issuer: this.issuer,
         audience: this.audience,
       });
@@ -263,7 +272,7 @@ export class SessionService {
         throw AppError.unauthorized('Session token is missing required claims');
       }
 
-      const active = await this.repository.isSessionActive(payload.sid);
+      const active = await this.repository.isSessionActive(payload.sid, payload.sub);
       if (!active) {
         throw AppError.unauthorized('Session has been revoked or expired');
       }
@@ -283,6 +292,10 @@ export class SessionService {
     const hash = hashRefreshToken(refreshToken);
     const existing = await this.repository.consumeActiveSessionByRefreshHash(hash);
     if (!existing) {
+      const reused = await this.repository.findSessionByRefreshHash(hash);
+      if (reused && reused.revokedAt !== null) {
+        await this.repository.revokeAllSessionsForUser(reused.userId);
+      }
       throw AppError.unauthorized('Invalid or expired refresh token');
     }
 

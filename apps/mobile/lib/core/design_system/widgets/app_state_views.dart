@@ -17,12 +17,14 @@ class AppLoadingView extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const SizedBox(
+            SizedBox(
               width: 28,
               height: 28,
               child: CircularProgressIndicator(
                 strokeWidth: 2.2,
-                valueColor: AlwaysStoppedAnimation<Color>(AppColors.accent),
+                semanticsLabel: message ?? 'Memuat',
+                valueColor:
+                    const AlwaysStoppedAnimation<Color>(AppColors.accent),
               ),
             ),
             if (message != null) ...[
@@ -59,15 +61,21 @@ class AppEmptyStateView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(AppSpacing.xl),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon, size: 40, color: AppColors.textSecondary),
             const SizedBox(height: AppSpacing.md),
-            Text(title,
-                textAlign: TextAlign.center, style: AppTypography.title),
+            Semantics(
+              header: true,
+              child: Text(
+                title,
+                textAlign: TextAlign.center,
+                style: AppTypography.title,
+              ),
+            ),
             const SizedBox(height: AppSpacing.xs),
             Text(
               description,
@@ -105,35 +113,44 @@ class AppErrorStateView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.xl),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(
-              Icons.error_outline_rounded,
-              size: 40,
-              color: AppColors.danger,
-            ),
-            const SizedBox(height: AppSpacing.md),
-            Text(title,
-                textAlign: TextAlign.center, style: AppTypography.title),
-            const SizedBox(height: AppSpacing.xs),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: AppTypography.bodySecondary,
-            ),
-            if (onRetry != null) ...[
-              const SizedBox(height: AppSpacing.lg),
-              AppButton(
-                label: retryLabel,
-                onPressed: onRetry,
-                variant: AppButtonVariant.secondary,
+    return Semantics(
+      liveRegion: true,
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(AppSpacing.xl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.error_outline_rounded,
+                size: 40,
+                color: AppColors.danger,
               ),
+              const SizedBox(height: AppSpacing.md),
+              Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: AppTypography.title,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: AppTypography.bodySecondary,
+              ),
+              if (onRetry != null) ...[
+                const SizedBox(height: AppSpacing.lg),
+                AppButton(
+                  label: retryLabel,
+                  onPressed: onRetry,
+                  variant: AppButtonVariant.secondary,
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

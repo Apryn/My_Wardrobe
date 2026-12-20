@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { OutfitInput, OutfitWearLogInput } from '@my-wardrobe/api-contracts';
 import type { DatabaseClient } from '../db/types.js';
 import { AppError } from '../errors/app-error.js';
+import type { MediaRepository } from '../media/media-repository.js';
 import type { ClothingItemEntity, WardrobeService } from '../wardrobe/wardrobe-service.js';
 import type {
   OutfitEntity,
@@ -74,41 +75,159 @@ function mapOutfit(row: OutfitRow, clothingItemIds: string[]): OutfitEntity {
   };
 }
 
+interface ClothingItemRow {
+  id: string;
+  user_id: string;
+  name: string;
+  brand: string | null;
+  size: string | null;
+  notes: string | null;
+  category_id: string | null;
+  location_id: string | null;
+  primary_color_id: string | null;
+  primary_media_id: string | null;
+  status: string;
+  is_favorite: boolean;
+  wear_count: number;
+  version: number;
+  created_at: Date | string;
+  updated_at: Date | string;
+  deleted_at: Date | string | null;
+}
+
+function mapClothingItemRow(row: ClothingItemRow): ClothingItemEntity {
+  const status =
+    row.status === 'available' ||
+    row.status === 'worn' ||
+    row.status === 'packed' ||
+    row.status === 'laundry' ||
+    row.status === 'archived'
+      ? row.status
+      : 'available';
+  return {
+    id: row.id,
+    userId: row.user_id,
+    name: row.name,
+    brand: row.brand,
+    size: row.size,
+    notes: row.notes,
+    categoryId: row.category_id,
+    locationId: row.location_id,
+    primaryColorId: row.primary_color_id,
+    primaryMediaId: row.primary_media_id,
+    status,
+    isFavorite: Boolean(row.is_favorite),
+    wearCount: Number(row.wear_count),
+    version: Number(row.version),
+    createdAt: toIso(row.created_at),
+    updatedAt: toIso(row.updated_at),
+    deletedAt: toNullableIso(row.deleted_at),
+  };
+}
+
+function inPlaceholders(startIndex: number, count: number): string {
+  return Array.from({ length: count }, (_, i) => `$${startIndex + i}`).join(', ');
+}
+
 export class PostgresOutfitService implements OutfitService {
   constructor(
     private readonly db: DatabaseClient,
     private readonly wardrobeService: WardrobeService,
+    private readonly mediaRepository?: MediaRepository,
   ) {}
+
+  private async validateOwnedReferenceMedia(
+    userId: string,
+    referenceMediaId?: string | null,
+  ): Promise<void> {
+    if (!referenceMediaId) return;
+    const media = this.mediaRepository
+      ? await this.mediaRepository.findById(referenceMediaId)
+      : await this.db
+          .query<{ id: string; user_id: string }>(
+            'SELECT id, user_id FROM media_assets WHERE id = $1 AND deleted_at IS NULL',
+            [referenceMediaId],
+          )
+          .then((r) => (r.rows[0] ? { id: r.rows[0].id, userId: r.rows[0].user_id } : null));
+    if (!media) {
+      throw AppError.notFound('Reference media asset not found');
+    }
+    if (media.userId !== userId) {
+      throw AppError.forbidden('Reference media asset belongs to another user');
+    }
+  }
 
   private async validateOwnedClothingItems(userId: string, itemIds: string[]): Promise<string[]> {
     const uniqueIds = [...new Set(itemIds)];
+    if (uniqueIds.length === 0) return [];
+    const res = await this.db.query<{ id: string; user_id: string }>(
+      `SELECT id, user_id
+       FROM clothing_items
+       WHERE id IN (${inPlaceholders(1, uniqueIds.length)}) AND deleted_at IS NULL`,
+      uniqueIds,
+    );
+    const byId = new Map(res.rows.map((r) => [r.id, r.user_id]));
     for (const itemId of uniqueIds) {
-      await this.wardrobeService.getOwnedItem(userId, itemId);
+      const ownerId = byId.get(itemId);
+      if (!ownerId) {
+        throw AppError.notFound('Clothing item not found');
+      }
+      if (ownerId !== userId) {
+        throw AppError.forbidden('Clothing item belongs to another user');
+      }
     }
     return uniqueIds;
   }
 
-  private async loadItemIdsForOutfit(userId: string, outfitId: string): Promise<string[]> {
-    const res = await this.db.query<OutfitItemRow>(
+  private async batchHydrateOutfits(
+    userId: string,
+    outfitRows: OutfitRow[],
+  ): Promise<OutfitWithItems[]> {
+    if (outfitRows.length === 0) return [];
+    const outfitIds = outfitRows.map((o) => o.id);
+
+    const linkRes = await this.db.query<OutfitItemRow>(
       `SELECT outfit_id, clothing_item_id, sort_order
        FROM outfit_items
-       WHERE user_id = $1 AND outfit_id = $2
+       WHERE user_id = $1 AND outfit_id IN (${inPlaceholders(2, outfitIds.length)})
        ORDER BY sort_order ASC`,
-      [userId, outfitId],
+      [userId, ...outfitIds],
     );
-    return res.rows.map((r) => r.clothing_item_id);
-  }
 
-  private async hydrate(userId: string, outfit: OutfitEntity): Promise<OutfitWithItems> {
-    const items: ClothingItemEntity[] = [];
-    for (const itemId of outfit.clothingItemIds) {
-      try {
-        items.push(await this.wardrobeService.getOwnedItem(userId, itemId));
-      } catch {
-        // Ignore soft-deleted item references cleanly
+    const itemIdsByOutfit = new Map<string, string[]>();
+    const allItemIds = new Set<string>();
+    for (const link of linkRes.rows) {
+      const list = itemIdsByOutfit.get(link.outfit_id) ?? [];
+      list.push(link.clothing_item_id);
+      itemIdsByOutfit.set(link.outfit_id, list);
+      allItemIds.add(link.clothing_item_id);
+    }
+
+    const itemsById = new Map<string, ClothingItemEntity>();
+    const itemIdList = [...allItemIds];
+    if (itemIdList.length > 0) {
+      const itemRes = await this.db.query<ClothingItemRow>(
+        `SELECT id, user_id, name, brand, size, notes, category_id, location_id, primary_color_id,
+                primary_media_id, status, is_favorite, wear_count, version, created_at, updated_at, deleted_at
+         FROM clothing_items
+         WHERE user_id = $1 AND id IN (${inPlaceholders(2, itemIdList.length)}) AND deleted_at IS NULL`,
+        [userId, ...itemIdList],
+      );
+      for (const row of itemRes.rows) {
+        itemsById.set(row.id, mapClothingItemRow(row));
       }
     }
-    return { ...outfit, items };
+
+    return outfitRows.map((row) => {
+      const itemIds = itemIdsByOutfit.get(row.id) ?? [];
+      const items = itemIds
+        .map((id) => itemsById.get(id))
+        .filter((item): item is ClothingItemEntity => item !== undefined);
+      return {
+        ...mapOutfit(row, itemIds),
+        items,
+      };
+    });
   }
 
   async listOutfits(
@@ -129,12 +248,7 @@ export class PostgresOutfitService implements OutfitService {
       [userId],
     );
 
-    const results: OutfitWithItems[] = [];
-    for (const row of res.rows) {
-      const itemIds = await this.loadItemIdsForOutfit(userId, row.id);
-      results.push(await this.hydrate(userId, mapOutfit(row, itemIds)));
-    }
-    return results;
+    return this.batchHydrateOutfits(userId, res.rows);
   }
 
   async getOwnedOutfit(userId: string, id: string): Promise<OutfitWithItems> {
@@ -148,11 +262,12 @@ export class PostgresOutfitService implements OutfitService {
     const row = res.rows[0];
     if (!row) throw AppError.notFound('Outfit not found');
     if (row.user_id !== userId) throw AppError.forbidden('Outfit belongs to another user');
-    const itemIds = await this.loadItemIdsForOutfit(userId, row.id);
-    return this.hydrate(userId, mapOutfit(row, itemIds));
+    const [hydrated] = await this.batchHydrateOutfits(userId, [row]);
+    return hydrated!;
   }
 
   async createOutfit(userId: string, input: OutfitInput): Promise<OutfitWithItems> {
+    await this.validateOwnedReferenceMedia(userId, input.referenceMediaId);
     const itemIds = await this.validateOwnedClothingItems(userId, input.clothingItemIds);
     const id = input.id ?? randomUUID();
 
@@ -216,11 +331,13 @@ export class PostgresOutfitService implements OutfitService {
     });
 
     this.wardrobeService.recordActivity(userId, 'outfit', `Outfit dibuat: ${row.name}`);
-    return this.hydrate(userId, mapOutfit(row, itemIds));
+    const [hydrated] = await this.batchHydrateOutfits(userId, [row]);
+    return hydrated!;
   }
 
   async updateOutfit(userId: string, id: string, input: OutfitInput): Promise<OutfitWithItems> {
     await this.getOwnedOutfit(userId, id);
+    await this.validateOwnedReferenceMedia(userId, input.referenceMediaId);
     const itemIds = await this.validateOwnedClothingItems(userId, input.clothingItemIds);
 
     const row = await this.db.withTransaction(async (tx) => {
@@ -255,7 +372,8 @@ export class PostgresOutfitService implements OutfitService {
       return outfitRes.rows[0]!;
     });
 
-    return this.hydrate(userId, mapOutfit(row, itemIds));
+    const [hydrated] = await this.batchHydrateOutfits(userId, [row]);
+    return hydrated!;
   }
 
   async toggleFavorite(userId: string, id: string): Promise<OutfitWithItems> {
@@ -268,7 +386,8 @@ export class PostgresOutfitService implements OutfitService {
                  last_worn_at, version, created_at, updated_at, deleted_at`,
       [id, userId, !current.isFavorite],
     );
-    return this.hydrate(userId, mapOutfit(res.rows[0]!, current.clothingItemIds));
+    const [hydrated] = await this.batchHydrateOutfits(userId, [res.rows[0]!]);
+    return hydrated!;
   }
 
   async deleteOutfit(userId: string, id: string): Promise<void> {
@@ -311,18 +430,17 @@ export class PostgresOutfitService implements OutfitService {
         [outfitId, userId],
       );
 
+      if (outfit.clothingItemIds.length > 0) {
+        await tx.query(
+          `UPDATE clothing_items
+           SET wear_count = wear_count + 1, version = version + 1, updated_at = NOW()
+           WHERE user_id = $1 AND id IN (${inPlaceholders(2, outfit.clothingItemIds.length)}) AND deleted_at IS NULL`,
+          [userId, ...outfit.clothingItemIds],
+        );
+      }
+
       return { logRow: lRes.rows[0]!, outfitRow: oRes.rows[0]! };
     });
-
-    for (const itemId of outfit.clothingItemIds) {
-      try {
-        await this.wardrobeService.patchItemLocationAndStatus(userId, itemId, {
-          incrementWear: true,
-        });
-      } catch {
-        // Ignore deleted items
-      }
-    }
 
     this.wardrobeService.recordActivity(
       userId,
@@ -340,9 +458,10 @@ export class PostgresOutfitService implements OutfitService {
       createdAt: toIso(logRow.created_at),
     };
 
+    const [hydrated] = await this.batchHydrateOutfits(userId, [outfitRow]);
     return {
       log,
-      outfit: await this.hydrate(userId, mapOutfit(outfitRow, outfit.clothingItemIds)),
+      outfit: hydrated!,
     };
   }
 

@@ -141,6 +141,26 @@ export class PostgresAuthRepository implements AuthRepository {
     };
   }
 
+  async findSessionByRefreshHash(refreshTokenHash: string): Promise<StoredSessionRecord | null> {
+    const res = await this.db.query<SessionRow>(
+      `SELECT id, user_id, refresh_token_hash, device_id, platform, expires_at, revoked_at
+       FROM user_sessions
+       WHERE refresh_token_hash = $1`,
+      [refreshTokenHash],
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      userId: row.user_id,
+      refreshTokenHash: row.refresh_token_hash,
+      deviceId: row.device_id,
+      platform: row.platform,
+      expiresAt: new Date(row.expires_at),
+      revokedAt: row.revoked_at ? new Date(row.revoked_at) : null,
+    };
+  }
+
   async consumeActiveSessionByRefreshHash(
     refreshTokenHash: string,
   ): Promise<StoredSessionRecord | null> {
@@ -164,12 +184,18 @@ export class PostgresAuthRepository implements AuthRepository {
     };
   }
 
-  async isSessionActive(sessionId: string): Promise<boolean> {
+  async isSessionActive(sessionId: string, userId: string): Promise<boolean> {
     const res = await this.db.query<{ id: string }>(
-      `SELECT id FROM user_sessions
-       WHERE id = $1 AND revoked_at IS NULL AND expires_at > NOW()
+      `SELECT s.id
+       FROM user_sessions s
+       INNER JOIN users u ON u.id = s.user_id
+       WHERE s.id = $1
+         AND s.user_id = $2
+         AND s.revoked_at IS NULL
+         AND s.expires_at > NOW()
+         AND u.deleted_at IS NULL
        LIMIT 1`,
-      [sessionId],
+      [sessionId, userId],
     );
     return res.rows.length > 0;
   }

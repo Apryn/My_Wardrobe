@@ -185,6 +185,9 @@ export class InMemoryPackingService implements PackingService {
     input: TransferClothingInput,
   ): Promise<{ items: ClothingItemEntity[]; movements: ClothingMovementEntity[] }> {
     const targetLocation = await this.wardrobeService.getOwnedLocation(userId, input.toLocationId);
+    if (input.packingListId) {
+      await this.getOwnedList(userId, input.packingListId);
+    }
     const movedItems: ClothingItemEntity[] = [];
     const createdMovements: ClothingMovementEntity[] = [];
     const now = new Date().toISOString();

@@ -54,6 +54,7 @@ class ProfileScreen extends ConsumerWidget {
   }) async {
     final nameCtrl = TextEditingController(text: currentName);
     String? avatarPath = currentAvatarPath;
+    String? modalError;
 
     try {
       final saved = await showDialog<bool>(
@@ -62,67 +63,76 @@ class ProfileScreen extends ConsumerWidget {
           builder: (ctx, setModalState) => AlertDialog(
             backgroundColor: AppColors.surfaceElevated,
             title: const Text('Edit Profil'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                CircleAvatar(
-                  radius: 36,
-                  backgroundColor: AppColors.surface,
-                  backgroundImage:
-                      avatarPath != null && File(avatarPath!).existsSync()
-                          ? FileImage(File(avatarPath!))
-                          : null,
-                  child: avatarPath == null || !File(avatarPath!).existsSync()
-                      ? const Icon(
-                          Icons.person_outline_rounded,
-                          size: 32,
-                          color: AppColors.textSecondary,
-                        )
-                      : null,
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                Wrap(
-                  spacing: AppSpacing.xs,
-                  children: [
-                    TextButton.icon(
-                      onPressed: () async {
-                        final stored = await ref
-                            .read(localMediaManagerProvider)
-                            .pickAndStore(
-                              source: MediaPickSource.gallery,
-                              cropAspectRatio: 1.0,
-                            );
-                        if (stored != null) {
-                          setModalState(() => avatarPath = stored.localPath);
-                        }
-                      },
-                      icon: const Icon(Icons.photo_library_outlined, size: 16),
-                      label: const Text('Galeri'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Semantics(
+                    image: true,
+                    label: 'Foto profil $currentName',
+                    child: CircleAvatar(
+                      radius: 36,
+                      backgroundColor: AppColors.surface,
+                      backgroundImage:
+                          avatarPath != null && File(avatarPath!).existsSync()
+                              ? FileImage(File(avatarPath!))
+                              : null,
+                      child:
+                          avatarPath == null || !File(avatarPath!).existsSync()
+                              ? const Icon(
+                                  Icons.person_outline_rounded,
+                                  size: 32,
+                                  color: AppColors.textSecondary,
+                                )
+                              : null,
                     ),
-                    TextButton.icon(
-                      onPressed: () async {
-                        final stored = await ref
-                            .read(localMediaManagerProvider)
-                            .pickAndStore(
-                              source: MediaPickSource.camera,
-                              cropAspectRatio: 1.0,
-                            );
-                        if (stored != null) {
-                          setModalState(() => avatarPath = stored.localPath);
-                        }
-                      },
-                      icon: const Icon(Icons.camera_alt_outlined, size: 16),
-                      label: const Text('Kamera'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                AppTextField(
-                  controller: nameCtrl,
-                  label: 'Nama Tampilan',
-                  hintText: 'Contoh: Apryn',
-                ),
-              ],
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  Wrap(
+                    spacing: AppSpacing.xs,
+                    children: [
+                      TextButton.icon(
+                        onPressed: () async {
+                          final stored = await ref
+                              .read(localMediaManagerProvider)
+                              .pickAndStore(
+                                source: MediaPickSource.gallery,
+                                cropAspectRatio: 1.0,
+                              );
+                          if (stored != null) {
+                            setModalState(() => avatarPath = stored.localPath);
+                          }
+                        },
+                        icon:
+                            const Icon(Icons.photo_library_outlined, size: 16),
+                        label: const Text('Galeri'),
+                      ),
+                      TextButton.icon(
+                        onPressed: () async {
+                          final stored = await ref
+                              .read(localMediaManagerProvider)
+                              .pickAndStore(
+                                source: MediaPickSource.camera,
+                                cropAspectRatio: 1.0,
+                              );
+                          if (stored != null) {
+                            setModalState(() => avatarPath = stored.localPath);
+                          }
+                        },
+                        icon: const Icon(Icons.camera_alt_outlined, size: 16),
+                        label: const Text('Kamera'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  AppTextField(
+                    controller: nameCtrl,
+                    label: 'Nama Tampilan',
+                    hintText: 'Contoh: Apryn',
+                    errorText: modalError,
+                  ),
+                ],
+              ),
             ),
             actions: [
               TextButton(
@@ -131,9 +141,13 @@ class ProfileScreen extends ConsumerWidget {
               ),
               TextButton(
                 onPressed: () {
-                  if (nameCtrl.text.trim().isNotEmpty) {
-                    Navigator.of(ctx).pop(true);
+                  if (nameCtrl.text.trim().isEmpty) {
+                    setModalState(
+                      () => modalError = 'Nama tampilan wajib diisi',
+                    );
+                    return;
                   }
+                  Navigator.of(ctx).pop(true);
                 },
                 child: const Text('Simpan'),
               ),
@@ -168,42 +182,53 @@ class ProfileScreen extends ConsumerWidget {
     WidgetRef ref,
   ) async {
     final phraseCtrl = TextEditingController();
+    String? phraseError;
     try {
       final confirmed = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: AppColors.surfaceElevated,
-          title: const Text('Hapus Akun & Seluruh Data?'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Tindakan ini menghapus seluruh pakaian, outfit, packing list, foto lokal privat, data server (jika online), dan mencabut semua sesi aktif. Ketik DELETE MY ACCOUNT untuk konfirmasi.',
-                style: AppTypography.bodySecondary,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setModalState) => AlertDialog(
+            backgroundColor: AppColors.surfaceElevated,
+            title: const Text('Hapus Akun & Seluruh Data?'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Tindakan ini menghapus seluruh pakaian, outfit, packing list, foto lokal privat, data server (jika online), dan mencabut semua sesi aktif. Ketik DELETE MY ACCOUNT untuk konfirmasi.',
+                    style: AppTypography.bodySecondary,
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  AppTextField(
+                    controller: phraseCtrl,
+                    label: 'Konfirmasi',
+                    hintText: 'DELETE MY ACCOUNT',
+                    errorText: phraseError,
+                  ),
+                ],
               ),
-              const SizedBox(height: AppSpacing.md),
-              AppTextField(
-                controller: phraseCtrl,
-                label: 'Konfirmasi',
-                hintText: 'DELETE MY ACCOUNT',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Batal'),
+              ),
+              TextButton(
+                onPressed: () {
+                  if (phraseCtrl.text.trim() != 'DELETE MY ACCOUNT') {
+                    setModalState(
+                      () => phraseError =
+                          'Ketik tepat DELETE MY ACCOUNT untuk melanjutkan',
+                    );
+                    return;
+                  }
+                  Navigator.of(ctx).pop(true);
+                },
+                child: const Text('Hapus Permanen'),
               ),
             ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Batal'),
-            ),
-            TextButton(
-              onPressed: () {
-                if (phraseCtrl.text.trim() == 'DELETE MY ACCOUNT') {
-                  Navigator.of(ctx).pop(true);
-                }
-              },
-              child: const Text('Hapus Permanen'),
-            ),
-          ],
         ),
       );
 
@@ -258,28 +283,36 @@ class ProfileScreen extends ConsumerWidget {
             children: [
               Row(
                 children: [
-                  CircleAvatar(
-                    radius: 26,
-                    backgroundColor: AppColors.surfaceElevated,
-                    backgroundImage:
-                        avatarPath != null && File(avatarPath).existsSync()
-                            ? FileImage(File(avatarPath))
-                            : null,
-                    child: avatarPath == null || !File(avatarPath).existsSync()
-                        ? const Icon(
-                            Icons.person_outline_rounded,
-                            color: AppColors.textSecondary,
-                          )
-                        : null,
+                  Semantics(
+                    image: true,
+                    label: 'Foto profil $displayName',
+                    child: CircleAvatar(
+                      radius: 26,
+                      backgroundColor: AppColors.surfaceElevated,
+                      backgroundImage:
+                          avatarPath != null && File(avatarPath).existsSync()
+                              ? FileImage(File(avatarPath))
+                              : null,
+                      child:
+                          avatarPath == null || !File(avatarPath).existsSync()
+                              ? const Icon(
+                                  Icons.person_outline_rounded,
+                                  color: AppColors.textSecondary,
+                                )
+                              : null,
+                    ),
                   ),
                   const SizedBox(width: AppSpacing.md),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Akun & Autentikasi',
-                          style: AppTypography.title,
+                        Semantics(
+                          header: true,
+                          child: const Text(
+                            'Akun & Autentikasi',
+                            style: AppTypography.title,
+                          ),
                         ),
                         const SizedBox(height: 2),
                         Text(displayName, style: AppTypography.body),
@@ -332,9 +365,12 @@ class ProfileScreen extends ConsumerWidget {
             data: (status) => Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Sinkronisasi Offline-First',
-                  style: AppTypography.title,
+                Semantics(
+                  header: true,
+                  child: const Text(
+                    'Sinkronisasi Offline-First',
+                    style: AppTypography.title,
+                  ),
                 ),
                 const SizedBox(height: AppSpacing.xs),
                 Text(
@@ -373,9 +409,12 @@ class ProfileScreen extends ConsumerWidget {
             data: (prefs) => Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Preferensi, AI & Privasi',
-                  style: AppTypography.title,
+                Semantics(
+                  header: true,
+                  child: const Text(
+                    'Preferensi, AI & Privasi',
+                    style: AppTypography.title,
+                  ),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -451,7 +490,13 @@ class ProfileScreen extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('Manajemen Data & Legal', style: AppTypography.title),
+              Semantics(
+                header: true,
+                child: const Text(
+                  'Manajemen Data & Legal',
+                  style: AppTypography.title,
+                ),
+              ),
               const SizedBox(height: AppSpacing.sm),
               AppButton(
                 label: 'Kelola Lokasi, Kategori & Warna',

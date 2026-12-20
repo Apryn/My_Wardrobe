@@ -102,51 +102,75 @@ class HomeDashboardScreen extends ConsumerWidget {
             const SizedBox(height: AppSpacing.lg),
 
             // Quick Feature Access (AI Stylist, 3D Avatar, Packing & Movement)
-            const Text('Studio & Alat', style: AppTypography.title),
+            Semantics(
+              header: true,
+              child: const Text('Studio & Alat', style: AppTypography.title),
+            ),
             const SizedBox(height: AppSpacing.sm),
-            Row(
-              children: [
-                Expanded(
-                  child: _QuickFeatureCard(
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final cards = [
+                  _QuickFeatureCard(
                     title: 'AI Stylist',
                     subtitle: 'Rekomendasi Gemini',
                     icon: Icons.style_outlined,
                     onTap: () => context.push(AppRoutes.aiStylist),
                   ),
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: _QuickFeatureCard(
+                  _QuickFeatureCard(
                     title: 'Avatar 3D',
                     subtitle: 'Preview & Kustom',
                     icon: Icons.view_in_ar_rounded,
                     onTap: () => context.push(AppRoutes.avatar),
                   ),
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: _QuickFeatureCard(
+                  _QuickFeatureCard(
                     title: 'Packing',
                     subtitle: 'Mess ↔ Rumah',
                     icon: Icons.luggage_rounded,
                     onTap: () => context.push(AppRoutes.packing),
                   ),
-                ),
-              ],
+                ];
+                final compact =
+                    MediaQuery.textScalerOf(context).scale(14) > 20 ||
+                        constraints.maxWidth < 320;
+                if (compact) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < cards.length; i++) ...[
+                        cards[i],
+                        if (i < cards.length - 1)
+                          const SizedBox(height: AppSpacing.xs),
+                      ],
+                    ],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: cards[0]),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(child: cards[1]),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(child: cards[2]),
+                  ],
+                );
+              },
             ),
             const SizedBox(height: AppSpacing.lg),
 
             // Color Summary (Owned vs Unowned Catalog)
-            Row(
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: AppSpacing.xs,
+              runSpacing: AppSpacing.xxs,
               children: [
-                const Expanded(
-                  child: Text(
+                Semantics(
+                  header: true,
+                  child: const Text(
                     'Ringkasan Warna',
                     style: AppTypography.title,
-                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                const SizedBox(width: AppSpacing.xs),
                 Text(
                   '${dash.ownedColors.length} dimiliki · ${dash.unownedColors.length} belum',
                   style: AppTypography.caption,
@@ -238,10 +262,19 @@ class HomeDashboardScreen extends ConsumerWidget {
             const SizedBox(height: AppSpacing.lg),
 
             // Recently Added Clothing
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: AppSpacing.xs,
+              runSpacing: AppSpacing.xxs,
               children: [
-                const Text('Terakhir Ditambahkan', style: AppTypography.title),
+                Semantics(
+                  header: true,
+                  child: const Text(
+                    'Terakhir Ditambahkan',
+                    style: AppTypography.title,
+                  ),
+                ),
                 TextButton(
                   onPressed: () => context.go(AppRoutes.wardrobe),
                   child: const Text('Lihat Semua'),
@@ -305,8 +338,13 @@ class HomeDashboardScreen extends ConsumerWidget {
               ],
 
             const SizedBox(height: AppSpacing.md),
-            const Text('Aktivitas Perpindahan Terbaru',
-                style: AppTypography.title),
+            Semantics(
+              header: true,
+              child: const Text(
+                'Aktivitas Perpindahan Terbaru',
+                style: AppTypography.title,
+              ),
+            ),
             const SizedBox(height: AppSpacing.xs),
             movementsAsync.when(
               loading: () => const AppLoadingView(),
@@ -415,13 +453,15 @@ class _QuickFeatureCard extends StatelessWidget {
           Text(
             title,
             style: AppTypography.label,
-            maxLines: 1,
+            softWrap: true,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
           Text(
             subtitle,
             style: AppTypography.caption,
-            maxLines: 1,
+            softWrap: true,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
         ],

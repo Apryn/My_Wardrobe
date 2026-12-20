@@ -29,18 +29,24 @@ class AppCard extends StatelessWidget {
       color: elevated ? scheme.secondary : scheme.surface,
       shape: RoundedRectangleBorder(
         borderRadius: AppRadius.lgAll,
-        side: BorderSide(color: scheme.outline),
+        side: BorderSide(color: scheme.outlineVariant),
       ),
       clipBehavior: Clip.antiAlias,
       child: onTap == null
           ? content
-          : InkWell(
-              onTap: onTap,
-              borderRadius: AppRadius.lgAll,
-              child: ConstrainedBox(
-                constraints:
-                    const BoxConstraints(minHeight: AppSizes.minTouchTarget),
-                child: content,
+          : MergeSemantics(
+              child: Semantics(
+                button: true,
+                child: InkWell(
+                  onTap: onTap,
+                  borderRadius: AppRadius.lgAll,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minHeight: AppSizes.minTouchTarget,
+                    ),
+                    child: content,
+                  ),
+                ),
               ),
             ),
     );

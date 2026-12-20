@@ -50,6 +50,10 @@ class AppButton extends StatelessWidget {
         ),
     };
 
+    final isDisabled = isLoading || onPressed == null;
+    final effectiveForeground =
+        isDisabled ? AppColors.textSecondary : foreground;
+
     final child = Row(
       mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
       mainAxisAlignment: MainAxisAlignment.center,
@@ -60,19 +64,23 @@ class AppButton extends StatelessWidget {
             height: 18,
             child: CircularProgressIndicator(
               strokeWidth: 2,
-              valueColor: AlwaysStoppedAnimation<Color>(foreground),
+              semanticsLabel: 'Memuat',
+              valueColor: AlwaysStoppedAnimation<Color>(effectiveForeground),
             ),
           ),
           const SizedBox(width: AppSpacing.xs),
         ] else if (icon != null) ...[
-          Icon(icon, size: 18, color: foreground),
+          Icon(icon, size: 18, color: effectiveForeground),
           const SizedBox(width: AppSpacing.xs),
         ],
         Flexible(
           child: Text(
             label,
+            textAlign: TextAlign.center,
+            softWrap: true,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: AppTypography.label.copyWith(color: foreground),
+            style: AppTypography.label.copyWith(color: effectiveForeground),
           ),
         ),
       ],
@@ -89,7 +97,7 @@ class AppButton extends StatelessWidget {
           backgroundColor: background,
           foregroundColor: foreground,
           disabledBackgroundColor: AppColors.accentMuted,
-          disabledForegroundColor: AppColors.textTertiary,
+          disabledForegroundColor: AppColors.textSecondary,
           elevation: 0,
           shadowColor: Colors.transparent,
           padding: const EdgeInsets.symmetric(

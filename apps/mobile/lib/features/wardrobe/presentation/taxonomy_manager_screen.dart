@@ -26,6 +26,9 @@ class _TaxonomyManagerScreenState extends ConsumerState<TaxonomyManagerScreen> {
   final _catCtrl = TextEditingController();
   final _colNameCtrl = TextEditingController();
   final _colHexCtrl = TextEditingController(text: '#475569');
+  String? _locError;
+  String? _catError;
+  String? _colError;
 
   @override
   void dispose() {
@@ -58,13 +61,20 @@ class _TaxonomyManagerScreenState extends ConsumerState<TaxonomyManagerScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Lokasi Penyimpanan', style: AppTypography.title),
+                Semantics(
+                  header: true,
+                  child: const Text(
+                    'Lokasi Penyimpanan',
+                    style: AppTypography.title,
+                  ),
+                ),
                 const SizedBox(height: AppSpacing.sm),
                 for (final loc in locations)
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(loc.name, style: AppTypography.body),
                     trailing: IconButton(
+                      tooltip: 'Hapus lokasi ${loc.name}',
                       icon: const Icon(
                         Icons.delete_outline,
                         color: AppColors.textTertiary,
@@ -80,13 +90,18 @@ class _TaxonomyManagerScreenState extends ConsumerState<TaxonomyManagerScreen> {
                   controller: _locCtrl,
                   label: 'Tambah Lokasi Baru',
                   hintText: 'Contoh: Kantor / Apartemen',
+                  errorText: _locError,
                 ),
                 const SizedBox(height: AppSpacing.xs),
                 AppButton(
                   label: 'Tambah Lokasi',
                   variant: AppButtonVariant.secondary,
                   onPressed: () async {
-                    if (_locCtrl.text.trim().isEmpty) return;
+                    if (_locCtrl.text.trim().isEmpty) {
+                      setState(() => _locError = 'Nama lokasi wajib diisi');
+                      return;
+                    }
+                    setState(() => _locError = null);
                     await repo.upsertLocation(
                       WardrobeLocation(
                         id: const Uuid().v4(),
@@ -106,7 +121,13 @@ class _TaxonomyManagerScreenState extends ConsumerState<TaxonomyManagerScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Kategori Pakaian', style: AppTypography.title),
+                Semantics(
+                  header: true,
+                  child: const Text(
+                    'Kategori Pakaian',
+                    style: AppTypography.title,
+                  ),
+                ),
                 const SizedBox(height: AppSpacing.sm),
                 Wrap(
                   spacing: AppSpacing.xs,
@@ -127,13 +148,18 @@ class _TaxonomyManagerScreenState extends ConsumerState<TaxonomyManagerScreen> {
                   controller: _catCtrl,
                   label: 'Tambah Kategori Baru',
                   hintText: 'Contoh: Blazer / Batik',
+                  errorText: _catError,
                 ),
                 const SizedBox(height: AppSpacing.xs),
                 AppButton(
                   label: 'Tambah Kategori',
                   variant: AppButtonVariant.secondary,
                   onPressed: () async {
-                    if (_catCtrl.text.trim().isEmpty) return;
+                    if (_catCtrl.text.trim().isEmpty) {
+                      setState(() => _catError = 'Nama kategori wajib diisi');
+                      return;
+                    }
+                    setState(() => _catError = null);
                     await repo.upsertCategory(
                       WardrobeCategory(
                         id: const Uuid().v4(),
@@ -153,7 +179,13 @@ class _TaxonomyManagerScreenState extends ConsumerState<TaxonomyManagerScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Katalog Warna', style: AppTypography.title),
+                Semantics(
+                  header: true,
+                  child: const Text(
+                    'Katalog Warna',
+                    style: AppTypography.title,
+                  ),
+                ),
                 const SizedBox(height: AppSpacing.sm),
                 Wrap(
                   spacing: AppSpacing.xs,
@@ -174,24 +206,40 @@ class _TaxonomyManagerScreenState extends ConsumerState<TaxonomyManagerScreen> {
                   ],
                 ),
                 const SizedBox(height: AppSpacing.sm),
-                Row(
-                  children: [
-                    Expanded(
-                      child: AppTextField(
-                        controller: _colNameCtrl,
-                        label: 'Nama Warna',
-                        hintText: 'Sage / Slate',
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.xs),
-                    Expanded(
-                      child: AppTextField(
-                        controller: _colHexCtrl,
-                        label: 'Hex (#RRGGBB)',
-                        hintText: '#475569',
-                      ),
-                    ),
-                  ],
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final stackFields =
+                        MediaQuery.textScalerOf(context).scale(14) > 20 ||
+                            constraints.maxWidth < 320;
+                    final nameField = AppTextField(
+                      controller: _colNameCtrl,
+                      label: 'Nama Warna',
+                      hintText: 'Sage / Slate',
+                    );
+                    final hexField = AppTextField(
+                      controller: _colHexCtrl,
+                      label: 'Hex (#RRGGBB)',
+                      hintText: '#475569',
+                      errorText: _colError,
+                    );
+                    if (stackFields) {
+                      return Column(
+                        children: [
+                          nameField,
+                          const SizedBox(height: AppSpacing.xs),
+                          hexField,
+                        ],
+                      );
+                    }
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: nameField),
+                        const SizedBox(width: AppSpacing.xs),
+                        Expanded(child: hexField),
+                      ],
+                    );
+                  },
                 ),
                 const SizedBox(height: AppSpacing.xs),
                 AppButton(
@@ -202,8 +250,13 @@ class _TaxonomyManagerScreenState extends ConsumerState<TaxonomyManagerScreen> {
                     final hex = _colHexCtrl.text.trim();
                     if (name.isEmpty ||
                         !RegExp(r'^#[0-9A-Fa-f]{6}$').hasMatch(hex)) {
+                      setState(
+                        () => _colError =
+                            'Isi nama warna dan kode hex #RRGGBB yang valid',
+                      );
                       return;
                     }
+                    setState(() => _colError = null);
                     await repo.upsertColor(
                       WardrobeColor(
                         id: const Uuid().v4(),

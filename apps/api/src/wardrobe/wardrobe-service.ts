@@ -8,6 +8,7 @@ import type {
   WardrobeFilterQuery,
 } from '@my-wardrobe/api-contracts';
 import { AppError } from '../errors/app-error.js';
+import type { MediaRepository } from '../media/media-repository.js';
 
 export interface LocationEntity {
   id: string;
@@ -167,6 +168,8 @@ export class InMemoryWardrobeService implements WardrobeService {
     string,
     Array<{ type: string; summary: string; timestamp: string }>
   >();
+
+  constructor(private readonly mediaRepository?: MediaRepository) {}
 
   async ensureSeeded(userId: string): Promise<void> {
     if (this.seededUsers.has(userId)) return;
@@ -424,6 +427,15 @@ export class InMemoryWardrobeService implements WardrobeService {
     if (input.categoryId) await this.getOwnedCategory(userId, input.categoryId);
     if (input.locationId) await this.getOwnedLocation(userId, input.locationId);
     if (input.primaryColorId) await this.getOwnedColor(userId, input.primaryColorId);
+    if (input.primaryMediaId && this.mediaRepository) {
+      const media = await this.mediaRepository.findById(input.primaryMediaId);
+      if (!media) {
+        throw AppError.notFound('Primary media asset not found');
+      }
+      if (media.userId !== userId) {
+        throw AppError.forbidden('Primary media asset belongs to another user');
+      }
+    }
   }
 
   async listItems(

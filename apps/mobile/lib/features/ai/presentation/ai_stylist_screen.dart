@@ -89,32 +89,51 @@ class _AiStylistScreenState extends ConsumerState<AiStylistScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Rekomendasi Berbasis Koleksi Nyata',
-                    style: AppTypography.title),
+                Semantics(
+                  header: true,
+                  child: const Text(
+                    'Rekomendasi Berbasis Koleksi Nyata',
+                    style: AppTypography.title,
+                  ),
+                ),
                 const SizedBox(height: AppSpacing.xxs),
                 const Text(
                   'Diproses melalui Backend AI Gateway (API key aman di server). Hanya menyarankan pakaian yang benar-benar Anda miliki.',
                   style: AppTypography.caption,
                 ),
                 const SizedBox(height: AppSpacing.md),
-                Row(
-                  children: [
-                    Expanded(
-                      child: AppTextField(
-                        controller: _occasionCtrl,
-                        label: 'Acara / Aktivitas',
-                        hintText: 'Kantor, Hujan, Santai...',
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.sm),
-                    Expanded(
-                      child: AppTextField(
-                        controller: _weatherCtrl,
-                        label: 'Cuaca',
-                        hintText: 'Cerah, Berangin...',
-                      ),
-                    ),
-                  ],
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final stackFields =
+                        MediaQuery.textScalerOf(context).scale(14) > 20 ||
+                            constraints.maxWidth < 320;
+                    final occasionField = AppTextField(
+                      controller: _occasionCtrl,
+                      label: 'Acara / Aktivitas',
+                      hintText: 'Kantor, Hujan, Santai...',
+                    );
+                    final weatherField = AppTextField(
+                      controller: _weatherCtrl,
+                      label: 'Cuaca',
+                      hintText: 'Cerah, Berangin...',
+                    );
+                    if (stackFields) {
+                      return Column(
+                        children: [
+                          occasionField,
+                          const SizedBox(height: AppSpacing.sm),
+                          weatherField,
+                        ],
+                      );
+                    }
+                    return Row(
+                      children: [
+                        Expanded(child: occasionField),
+                        const SizedBox(width: AppSpacing.sm),
+                        Expanded(child: weatherField),
+                      ],
+                    );
+                  },
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 Wrap(
@@ -167,10 +186,26 @@ class _AiStylistScreenState extends ConsumerState<AiStylistScreen> {
                   Text(_latestResult!.summary, style: AppTypography.body),
                   if (_latestResult!.limitations != null) ...[
                     const SizedBox(height: AppSpacing.xs),
-                    Text(
-                      _latestResult!.limitations!,
-                      style: AppTypography.caption.copyWith(
-                        color: AppColors.warning,
+                    Semantics(
+                      liveRegion: true,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(
+                            Icons.info_outline_rounded,
+                            size: 16,
+                            color: AppColors.warning,
+                          ),
+                          const SizedBox(width: AppSpacing.xs),
+                          Expanded(
+                            child: Text(
+                              _latestResult!.limitations!,
+                              style: AppTypography.caption.copyWith(
+                                color: AppColors.warning,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
@@ -199,7 +234,10 @@ class _AiStylistScreenState extends ConsumerState<AiStylistScreen> {
             ),
           ],
           const SizedBox(height: AppSpacing.lg),
-          const Text('Chat AI Stylist', style: AppTypography.title),
+          Semantics(
+            header: true,
+            child: const Text('Chat AI Stylist', style: AppTypography.title),
+          ),
           const SizedBox(height: AppSpacing.xs),
           chatAsync.when(
             loading: () => const AppLoadingView(),
@@ -240,11 +278,15 @@ class _AiStylistScreenState extends ConsumerState<AiStylistScreen> {
           Row(
             children: [
               Expanded(
-                child: TextField(
-                  controller: _chatCtrl,
-                  style: AppTypography.body,
-                  decoration: const InputDecoration(
-                    hintText: 'Tanya AI Stylist...',
+                child: Semantics(
+                  label: 'Pesan untuk AI Stylist',
+                  textField: true,
+                  child: TextField(
+                    controller: _chatCtrl,
+                    style: AppTypography.body,
+                    decoration: const InputDecoration(
+                      hintText: 'Tanya AI Stylist...',
+                    ),
                   ),
                 ),
               ),

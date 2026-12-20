@@ -1,11 +1,39 @@
 import type { DatabaseClient } from '../db/types.js';
 import type { AiChatMessageEntity, AiUsageLogEntity } from './gemini-stylist-service.js';
 
+export interface ReserveAiQuotaParams {
+  id: string;
+  userId: string;
+  endpoint: string;
+  model: string;
+  sinceIso: string;
+  dailyLimit: number;
+  createdAt: string;
+}
+
+export interface ReserveAiQuotaResult {
+  reserved: boolean;
+  dailyUsed: number;
+  estimatedCostUsd: number;
+}
+
+export interface FinalizeAiUsageParams {
+  id: string;
+  model: string;
+  promptTokens: number;
+  outputTokens: number;
+  estimatedCostUsd: number;
+  status: AiUsageLogEntity['status'];
+  latencyMs: number;
+}
+
 export interface AiStylistRepository {
   getDailyUsageSummary(
     userId: string,
     sinceIso: string,
   ): Promise<{ count: number; estimatedCostUsd: number }>;
+  reserveDailyQuotaSlot(params: ReserveAiQuotaParams): Promise<ReserveAiQuotaResult>;
+  finalizeUsageLog(params: FinalizeAiUsageParams): Promise<void>;
   recordUsageLog(log: AiUsageLogEntity): Promise<void>;
   appendChatMessage(message: AiChatMessageEntity): Promise<void>;
   listChatMessages(userId: string, sessionId: string): Promise<AiChatMessageEntity[]>;
@@ -28,6 +56,43 @@ export class InMemoryAiStylistRepository implements AiStylistRepository {
       todayLogs.reduce((acc, l) => acc + l.estimatedCostUsd, 0).toFixed(6),
     );
     return { count: todayLogs.length, estimatedCostUsd };
+  }
+
+  async reserveDailyQuotaSlot(params: ReserveAiQuotaParams): Promise<ReserveAiQuotaResult> {
+    const sinceMs = Date.parse(params.sinceIso);
+    const todayLogs = this.usageLogs.filter(
+      (l) => l.userId === params.userId && Date.parse(l.createdAt) >= sinceMs,
+    );
+    const estimatedCostUsd = Number(
+      todayLogs.reduce((acc, l) => acc + l.estimatedCostUsd, 0).toFixed(6),
+    );
+    if (todayLogs.length >= params.dailyLimit) {
+      return { reserved: false, dailyUsed: todayLogs.length, estimatedCostUsd };
+    }
+    this.usageLogs.push({
+      id: params.id,
+      userId: params.userId,
+      endpoint: params.endpoint,
+      model: params.model,
+      promptTokens: 0,
+      outputTokens: 0,
+      estimatedCostUsd: 0,
+      status: 'pending',
+      latencyMs: 0,
+      createdAt: params.createdAt,
+    });
+    return { reserved: true, dailyUsed: todayLogs.length + 1, estimatedCostUsd };
+  }
+
+  async finalizeUsageLog(params: FinalizeAiUsageParams): Promise<void> {
+    const target = this.usageLogs.find((l) => l.id === params.id);
+    if (!target) return;
+    target.model = params.model;
+    target.promptTokens = params.promptTokens;
+    target.outputTokens = params.outputTokens;
+    target.estimatedCostUsd = params.estimatedCostUsd;
+    target.status = params.status;
+    target.latencyMs = params.latencyMs;
   }
 
   async recordUsageLog(log: AiUsageLogEntity): Promise<void> {
@@ -85,6 +150,56 @@ export class PostgresAiStylistRepository implements AiStylistRepository {
       count: Number(row?.cnt ?? 0),
       estimatedCostUsd: Number(Number(row?.total_cost ?? 0).toFixed(6)),
     };
+  }
+
+  async reserveDailyQuotaSlot(params: ReserveAiQuotaParams): Promise<ReserveAiQuotaResult> {
+    return this.db.withTransaction(async (tx) => {
+      await tx.query("SELECT pg_advisory_xact_lock(hashtext('ai_quota:' || $1))", [params.userId]);
+      const res = await tx.query<{ cnt: string | number; total_cost: string | number | null }>(
+        `SELECT COUNT(*) AS cnt, COALESCE(SUM(estimated_cost_usd), 0) AS total_cost
+         FROM ai_usage_logs
+         WHERE user_id = $1 AND created_at >= $2`,
+        [params.userId, params.sinceIso],
+      );
+      const count = Number(res.rows[0]?.cnt ?? 0);
+      const estimatedCostUsd = Number(Number(res.rows[0]?.total_cost ?? 0).toFixed(6));
+      if (count >= params.dailyLimit) {
+        return { reserved: false, dailyUsed: count, estimatedCostUsd };
+      }
+
+      await tx.query(
+        `INSERT INTO ai_usage_logs (
+           id, user_id, endpoint, model, prompt_tokens, output_tokens,
+           estimated_cost_usd, status, latency_ms, created_at
+         )
+         VALUES ($1, $2, $3, $4, 0, 0, 0, 'pending', 0, $5)`,
+        [params.id, params.userId, params.endpoint, params.model, params.createdAt],
+      );
+
+      return { reserved: true, dailyUsed: count + 1, estimatedCostUsd };
+    });
+  }
+
+  async finalizeUsageLog(params: FinalizeAiUsageParams): Promise<void> {
+    await this.db.query(
+      `UPDATE ai_usage_logs
+       SET model = $2,
+           prompt_tokens = $3,
+           output_tokens = $4,
+           estimated_cost_usd = $5,
+           status = $6,
+           latency_ms = $7
+       WHERE id = $1`,
+      [
+        params.id,
+        params.model,
+        params.promptTokens,
+        params.outputTokens,
+        params.estimatedCostUsd,
+        params.status,
+        params.latencyMs,
+      ],
+    );
   }
 
   async recordUsageLog(log: AiUsageLogEntity): Promise<void> {

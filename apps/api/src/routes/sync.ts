@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { SyncPullRequestSchema, SyncPushRequestSchema } from '@my-wardrobe/api-contracts';
+import { SyncPullQuerySchema, SyncPushRequestSchema } from '@my-wardrobe/api-contracts';
 import type { AuthMiddleware } from '../auth/middleware.js';
 import { AppError } from '../errors/app-error.js';
 import type { SyncCoordinator } from '../sync/sync-service.js';
@@ -28,11 +28,7 @@ export async function registerSyncRoutes(app: FastifyInstance, deps: SyncRouteDe
     async (request, reply) => {
       const userId = request.authPrincipal?.userId;
       if (!userId) throw AppError.unauthorized();
-      const query = request.query as Record<string, unknown>;
-      const parsed = SyncPullRequestSchema.parse({
-        cursor: typeof query.cursor === 'string' ? query.cursor : undefined,
-        limit: query.limit !== undefined ? Number(query.limit) : undefined,
-      });
+      const parsed = SyncPullQuerySchema.parse(request.query);
       const response = await deps.syncCoordinator.pull(userId, parsed);
       return reply.status(200).send(response);
     },

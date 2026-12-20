@@ -13,24 +13,39 @@ export interface AuthRouteDeps {
   googleVerifier: GoogleTokenVerifier;
   sessionService: SessionService;
   authMiddleware: AuthMiddleware;
+  authRateLimitMax?: number;
+  authRateLimitWindowMs?: number;
 }
 
 export async function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDeps): Promise<void> {
-  app.post('/v1/auth/google', async (request, reply) => {
-    const parsed = GoogleSignInRequestSchema.parse(request.body);
-    const identity = await deps.googleVerifier.verifyIdToken(parsed.idToken);
-    const response = await deps.sessionService.issueSessionForGoogleIdentity(identity, {
-      deviceId: parsed.deviceId,
-      platform: parsed.platform,
-    });
-    return reply.status(200).send(response);
-  });
+  const publicAuthRateLimit = {
+    max: deps.authRateLimitMax ?? 15,
+    timeWindow: deps.authRateLimitWindowMs ?? 60_000,
+  };
 
-  app.post('/v1/auth/refresh', async (request, reply) => {
-    const parsed = RefreshSessionRequestSchema.parse(request.body);
-    const response = await deps.sessionService.refreshSession(parsed.refreshToken);
-    return reply.status(200).send(response);
-  });
+  app.post(
+    '/v1/auth/google',
+    { config: { rateLimit: publicAuthRateLimit } },
+    async (request, reply) => {
+      const parsed = GoogleSignInRequestSchema.parse(request.body);
+      const identity = await deps.googleVerifier.verifyIdToken(parsed.idToken);
+      const response = await deps.sessionService.issueSessionForGoogleIdentity(identity, {
+        deviceId: parsed.deviceId,
+        platform: parsed.platform,
+      });
+      return reply.status(200).send(response);
+    },
+  );
+
+  app.post(
+    '/v1/auth/refresh',
+    { config: { rateLimit: publicAuthRateLimit } },
+    async (request, reply) => {
+      const parsed = RefreshSessionRequestSchema.parse(request.body);
+      const response = await deps.sessionService.refreshSession(parsed.refreshToken);
+      return reply.status(200).send(response);
+    },
+  );
 
   app.post(
     '/v1/auth/logout',

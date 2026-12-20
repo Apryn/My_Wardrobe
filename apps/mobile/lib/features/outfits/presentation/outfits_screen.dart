@@ -36,99 +36,141 @@ class _OutfitsScreenState extends ConsumerState<OutfitsScreen> {
     final occasionCtrl = TextEditingController(text: existing?.occasion ?? '');
     final notesCtrl = TextEditingController(text: existing?.notes ?? '');
     final selectedIds = <String>{...?existing?.clothingItemIds};
+    String? modalError;
 
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => AlertDialog(
-          backgroundColor: AppColors.surfaceElevated,
-          title: Text(existing == null ? 'Buat Outfit Baru' : 'Edit Outfit'),
-          content: SizedBox(
-            width: 360,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  AppTextField(
-                    controller: nameCtrl,
-                    label: 'Nama Outfit *',
-                    hintText: 'Contoh: Smart Casual Kantor',
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                  AppTextField(
-                    controller: occasionCtrl,
-                    label: 'Acara (Opsional)',
-                    hintText: 'Kerja, Nongkrong, Meeting...',
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                  AppTextField(
-                    controller: notesCtrl,
-                    label: 'Catatan',
-                    hintText: 'Catatan kombinasi...',
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  const Text('Pilih Pakaian:', style: AppTypography.label),
-                  const SizedBox(height: AppSpacing.xs),
-                  if (availableItems.isEmpty)
-                    const Text(
-                      'Tambahkan pakaian terlebih dahulu di tab Tambah.',
-                      style: AppTypography.bodySecondary,
-                    )
-                  else
-                    Wrap(
-                      spacing: AppSpacing.xs,
-                      runSpacing: AppSpacing.xs,
-                      children: [
-                        for (final item in availableItems)
-                          FilterChip(
-                            label: Text(item.name),
-                            selected: selectedIds.contains(item.id),
-                            onSelected: (sel) {
-                              setModalState(() {
-                                if (sel) {
-                                  selectedIds.add(item.id);
-                                } else {
-                                  selectedIds.remove(item.id);
-                                }
-                              });
-                            },
-                          ),
-                      ],
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setModalState) => AlertDialog(
+            backgroundColor: AppColors.surfaceElevated,
+            title: Text(existing == null ? 'Buat Outfit Baru' : 'Edit Outfit'),
+            content: SizedBox(
+              width: 360,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (modalError != null) ...[
+                      Semantics(
+                        liveRegion: true,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(
+                              Icons.error_outline_rounded,
+                              size: 16,
+                              color: AppColors.danger,
+                            ),
+                            const SizedBox(width: AppSpacing.xs),
+                            Expanded(
+                              child: Text(
+                                modalError!,
+                                style: AppTypography.caption
+                                    .copyWith(color: AppColors.danger),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                    ],
+                    AppTextField(
+                      controller: nameCtrl,
+                      label: 'Nama Outfit *',
+                      hintText: 'Contoh: Smart Casual Kantor',
                     ),
-                ],
+                    const SizedBox(height: AppSpacing.sm),
+                    AppTextField(
+                      controller: occasionCtrl,
+                      label: 'Acara (Opsional)',
+                      hintText: 'Kerja, Nongkrong, Meeting...',
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    AppTextField(
+                      controller: notesCtrl,
+                      label: 'Catatan',
+                      hintText: 'Catatan kombinasi...',
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    const Text('Pilih Pakaian:', style: AppTypography.label),
+                    const SizedBox(height: AppSpacing.xs),
+                    if (availableItems.isEmpty)
+                      const Text(
+                        'Tambahkan pakaian terlebih dahulu di tab Tambah.',
+                        style: AppTypography.bodySecondary,
+                      )
+                    else
+                      Wrap(
+                        spacing: AppSpacing.xs,
+                        runSpacing: AppSpacing.xs,
+                        children: [
+                          for (final item in availableItems)
+                            FilterChip(
+                              label: Text(item.name),
+                              selected: selectedIds.contains(item.id),
+                              onSelected: (sel) {
+                                setModalState(() {
+                                  if (sel) {
+                                    selectedIds.add(item.id);
+                                  } else {
+                                    selectedIds.remove(item.id);
+                                  }
+                                });
+                              },
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
               ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Batal'),
-            ),
-            TextButton(
-              onPressed: () async {
-                if (nameCtrl.text.trim().isEmpty || selectedIds.isEmpty) return;
-                await ref.read(outfitRepositoryProvider).saveOutfit(
-                      id: existing?.id,
-                      name: nameCtrl.text.trim(),
-                      occasion: occasionCtrl.text.trim().isEmpty
-                          ? null
-                          : occasionCtrl.text.trim(),
-                      notes: notesCtrl.text.trim().isEmpty
-                          ? null
-                          : notesCtrl.text.trim(),
-                      isFavorite: existing?.isFavorite ?? false,
-                      clothingItemIds: selectedIds.toList(),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Batal'),
+              ),
+              TextButton(
+                onPressed: () async {
+                  if (nameCtrl.text.trim().isEmpty) {
+                    setModalState(
+                      () => modalError = 'Nama outfit wajib diisi',
                     );
-                _refresh();
-                if (ctx.mounted) Navigator.of(ctx).pop();
-              },
-              child: const Text('Simpan'),
-            ),
-          ],
+                    return;
+                  }
+                  if (selectedIds.isEmpty) {
+                    setModalState(
+                      () => modalError = 'Pilih minimal satu pakaian',
+                    );
+                    return;
+                  }
+                  await ref.read(outfitRepositoryProvider).saveOutfit(
+                        id: existing?.id,
+                        name: nameCtrl.text.trim(),
+                        occasion: occasionCtrl.text.trim().isEmpty
+                            ? null
+                            : occasionCtrl.text.trim(),
+                        notes: notesCtrl.text.trim().isEmpty
+                            ? null
+                            : notesCtrl.text.trim(),
+                        isFavorite: existing?.isFavorite ?? false,
+                        clothingItemIds: selectedIds.toList(),
+                      );
+                  _refresh();
+                  if (ctx.mounted) Navigator.of(ctx).pop();
+                },
+                child: const Text('Simpan'),
+              ),
+            ],
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      nameCtrl.dispose();
+      occasionCtrl.dispose();
+      notesCtrl.dispose();
+    }
   }
 
   @override
@@ -270,22 +312,27 @@ class _OutfitsScreenState extends ConsumerState<OutfitsScreen> {
                                     child: Text(outfit.name,
                                         style: AppTypography.title),
                                   ),
-                                  IconButton(
-                                    tooltip: 'Favorit',
-                                    icon: Icon(
-                                      outfit.isFavorite
-                                          ? Icons.favorite_rounded
-                                          : Icons.favorite_border_rounded,
-                                      color: outfit.isFavorite
-                                          ? AppColors.danger
-                                          : AppColors.textSecondary,
+                                  Semantics(
+                                    toggled: outfit.isFavorite,
+                                    child: IconButton(
+                                      tooltip: outfit.isFavorite
+                                          ? 'Hapus dari favorit'
+                                          : 'Tandai favorit',
+                                      icon: Icon(
+                                        outfit.isFavorite
+                                            ? Icons.favorite_rounded
+                                            : Icons.favorite_border_rounded,
+                                        color: outfit.isFavorite
+                                            ? AppColors.danger
+                                            : AppColors.textSecondary,
+                                      ),
+                                      onPressed: () async {
+                                        await ref
+                                            .read(outfitRepositoryProvider)
+                                            .toggleFavorite(outfit.id);
+                                        _refresh();
+                                      },
                                     ),
-                                    onPressed: () async {
-                                      await ref
-                                          .read(outfitRepositoryProvider)
-                                          .toggleFavorite(outfit.id);
-                                      _refresh();
-                                    },
                                   ),
                                   IconButton(
                                     tooltip: 'Edit Outfit',

@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import {
+  DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
@@ -35,6 +36,7 @@ export interface CloudObjectStorage {
   createSignedUpload(userId: string, request: SignedUploadRequest): Promise<SignedUploadResponse>;
   verifyObjectExists(objectKey: string): Promise<StoredObjectMetadata>;
   createSignedDownload(objectKey: string): Promise<SignedDownloadUrlResult>;
+  deleteObject(objectKey: string): Promise<void>;
   checkHealth(): Promise<ObjectStorageHealth>;
 }
 
@@ -88,13 +90,15 @@ export class S3CloudObjectStorage implements CloudObjectStorage {
     request: SignedUploadRequest,
   ): Promise<SignedUploadResponse> {
     const objectKey = buildMediaObjectKey(userId, request);
+    const checksumBase64 = Buffer.from(request.checksumSha256, 'hex').toString('base64');
     const command = new PutObjectCommand({
       Bucket: this.bucket,
       Key: objectKey,
       ContentType: request.contentType,
       ContentLength: request.byteSize,
+      ChecksumAlgorithm: 'SHA256',
+      ChecksumSHA256: checksumBase64,
       Metadata: {
-        sha256: request.checksumSha256,
         mediaId: request.mediaId,
         kind: request.kind,
       },
@@ -112,6 +116,7 @@ export class S3CloudObjectStorage implements CloudObjectStorage {
       method: 'PUT',
       headers: {
         'Content-Type': request.contentType,
+        'x-amz-checksum-sha256': checksumBase64,
       },
       expiresAt,
       maxBytes: MAX_IMAGE_SIZE_BYTES,
@@ -124,13 +129,17 @@ export class S3CloudObjectStorage implements CloudObjectStorage {
         new HeadObjectCommand({
           Bucket: this.bucket,
           Key: objectKey,
+          ChecksumMode: 'ENABLED',
         }),
       );
+      const verifiedSha256Hex = response.ChecksumSHA256
+        ? Buffer.from(response.ChecksumSHA256, 'base64').toString('hex')
+        : undefined;
       return {
         exists: true,
         byteSize: response.ContentLength,
         contentType: response.ContentType,
-        sha256: response.Metadata?.sha256,
+        sha256: verifiedSha256Hex,
       };
     } catch (err) {
       const code =
@@ -162,11 +171,37 @@ export class S3CloudObjectStorage implements CloudObjectStorage {
     return { downloadUrl, expiresAt };
   }
 
+  async deleteObject(objectKey: string): Promise<void> {
+    try {
+      await this.client.send(
+        new DeleteObjectCommand({
+          Bucket: this.bucket,
+          Key: objectKey,
+        }),
+      );
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'name' in err
+          ? String((err as { name?: unknown }).name)
+          : '';
+      const status =
+        typeof err === 'object' && err !== null && '$metadata' in err
+          ? Number(
+              (err as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode ?? 0,
+            )
+          : 0;
+      if (status === 404 || code === 'NotFound' || code === 'NoSuchKey') {
+        return;
+      }
+      throw err;
+    }
+  }
+
   async checkHealth(): Promise<ObjectStorageHealth> {
     return {
       ok: true,
       latencyMs: 0,
-      message: `Configured S3-compatible bucket (${this.bucket})`,
+      message: 'Configured S3-compatible storage',
     };
   }
 }
@@ -205,6 +240,8 @@ export class MockCloudObjectStorage implements CloudObjectStorage {
       .digest('hex')
       .slice(0, 32);
 
+    const checksumBase64 = Buffer.from(request.checksumSha256, 'hex').toString('base64');
+
     return {
       mediaId: request.mediaId,
       objectKey,
@@ -212,6 +249,7 @@ export class MockCloudObjectStorage implements CloudObjectStorage {
       method: 'PUT',
       headers: {
         'Content-Type': request.contentType,
+        'x-amz-checksum-sha256': checksumBase64,
       },
       expiresAt: new Date(expiresAtEpoch * 1000).toISOString(),
       maxBytes: MAX_IMAGE_SIZE_BYTES,
@@ -242,6 +280,10 @@ export class MockCloudObjectStorage implements CloudObjectStorage {
       downloadUrl: `${this.baseUrl}/${objectKey}?op=get&expires=${expiresAtEpoch}&sig=${signature}`,
       expiresAt: new Date(expiresAtEpoch * 1000).toISOString(),
     };
+  }
+
+  async deleteObject(objectKey: string): Promise<void> {
+    this.objects.delete(objectKey);
   }
 
   async checkHealth(): Promise<ObjectStorageHealth> {

@@ -29,11 +29,11 @@ class _AvatarStudioScreenState extends ConsumerState<AvatarStudioScreen>
   String _previewOutfitHex = '#2B2B35';
 
   static const _skinTones = [
-    '#F3D7C1',
-    '#D8B49A',
-    '#B58362',
-    '#8A5A3B',
-    '#5C3A24',
+    ('#F3D7C1', 'Cerah', false),
+    ('#D8B49A', 'Kuning Langsat', false),
+    ('#B58362', 'Sawo Matang', false),
+    ('#8A5A3B', 'Gelap', true),
+    ('#5C3A24', 'Sangat Gelap', true),
   ];
 
   static const _presets = [
@@ -48,7 +48,18 @@ class _AvatarStudioScreenState extends ConsumerState<AvatarStudioScreen>
     _idleCtrl = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 4),
-    )..repeat(reverse: true);
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    if (disableAnimations) {
+      _idleCtrl.stop();
+    } else if (!_idleCtrl.isAnimating) {
+      _idleCtrl.repeat(reverse: true);
+    }
   }
 
   @override
@@ -139,7 +150,8 @@ class _AvatarStudioScreenState extends ConsumerState<AvatarStudioScreen>
                   children: [
                     Semantics(
                       label: 'Pratinjau Avatar 3D',
-                      hint: 'Geser horizontal untuk memutar avatar 360 derajat',
+                      hint:
+                          'Geser horizontal atau gunakan tombol putar untuk memutar avatar 360 derajat',
                       child: GestureDetector(
                         onHorizontalDragUpdate: (details) {
                           setState(() {
@@ -152,7 +164,10 @@ class _AvatarStudioScreenState extends ConsumerState<AvatarStudioScreen>
                           child: AnimatedBuilder(
                             animation: _idleCtrl,
                             builder: (_, __) {
-                              final bob = avatar.animationEnabled
+                              final reduceMotion =
+                                  MediaQuery.disableAnimationsOf(context);
+                              final bob = avatar.animationEnabled &&
+                                      !reduceMotion
                                   ? math.sin(_idleCtrl.value * math.pi * 2) *
                                       3.0
                                   : 0.0;
@@ -172,8 +187,29 @@ class _AvatarStudioScreenState extends ConsumerState<AvatarStudioScreen>
                         ),
                       ),
                     ),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: AppSpacing.xs,
+                      children: [
+                        IconButton(
+                          tooltip: 'Putar avatar ke kiri',
+                          icon: const Icon(Icons.rotate_left_rounded),
+                          onPressed: () => setState(() => _rotationYaw -= 0.5),
+                        ),
+                        IconButton(
+                          tooltip: 'Reset sudut avatar',
+                          icon: const Icon(Icons.center_focus_strong_outlined),
+                          onPressed: () => setState(() => _rotationYaw = 0.4),
+                        ),
+                        IconButton(
+                          tooltip: 'Putar avatar ke kanan',
+                          icon: const Icon(Icons.rotate_right_rounded),
+                          onPressed: () => setState(() => _rotationYaw += 0.5),
+                        ),
+                      ],
+                    ),
                     Text(
-                      'Geser kiri/kanan untuk memutar 360° · Asset: ${avatar.modelAssetPath}',
+                      'Geser atau tekan tombol putar untuk 360° · Asset: ${avatar.modelAssetPath}',
                       style: AppTypography.caption,
                       textAlign: TextAlign.center,
                     ),
@@ -196,8 +232,13 @@ class _AvatarStudioScreenState extends ConsumerState<AvatarStudioScreen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Preset & Kustomisasi',
-                        style: AppTypography.title),
+                    Semantics(
+                      header: true,
+                      child: const Text(
+                        'Preset & Kustomisasi',
+                        style: AppTypography.title,
+                      ),
+                    ),
                     const SizedBox(height: AppSpacing.xs),
                     Wrap(
                       spacing: AppSpacing.xs,
@@ -228,13 +269,18 @@ class _AvatarStudioScreenState extends ConsumerState<AvatarStudioScreen>
                     const SizedBox(height: AppSpacing.md),
                     const Text('Warna Kulit', style: AppTypography.label),
                     const SizedBox(height: AppSpacing.xs),
-                    Row(
+                    Wrap(
+                      spacing: AppSpacing.xs,
+                      runSpacing: AppSpacing.xs,
                       children: [
-                        for (final hex in _skinTones)
-                          Padding(
-                            padding:
-                                const EdgeInsets.only(right: AppSpacing.xs),
+                        for (final (hex, label, isDark) in _skinTones)
+                          Semantics(
+                            button: true,
+                            selected: avatar.skinToneHex == hex,
+                            label: 'Warna kulit $label',
+                            excludeSemantics: true,
                             child: InkWell(
+                              customBorder: const CircleBorder(),
                               onTap: () => _updateAvatar(
                                 AvatarProfileEntity(
                                   id: avatar.id,
@@ -260,10 +306,19 @@ class _AvatarStudioScreenState extends ConsumerState<AvatarStudioScreen>
                                   border: Border.all(
                                     color: avatar.skinToneHex == hex
                                         ? AppColors.accent
-                                        : AppColors.border,
+                                        : AppColors.inputBorder,
                                     width: avatar.skinToneHex == hex ? 3 : 1,
                                   ),
                                 ),
+                                child: avatar.skinToneHex == hex
+                                    ? Icon(
+                                        Icons.check_rounded,
+                                        size: 22,
+                                        color: isDark
+                                            ? AppColors.textPrimary
+                                            : AppColors.accentOn,
+                                      )
+                                    : null,
                               ),
                             ),
                           ),
@@ -272,45 +327,53 @@ class _AvatarStudioScreenState extends ConsumerState<AvatarStudioScreen>
                     const SizedBox(height: AppSpacing.md),
                     Text('Estimasi Tinggi: ${avatar.heightCm} cm',
                         style: AppTypography.label),
-                    Slider(
-                      min: 140,
-                      max: 210,
-                      value: avatar.heightCm.toDouble().clamp(140, 210),
-                      onChanged: (v) => _updateAvatar(
-                        AvatarProfileEntity(
-                          id: avatar.id,
-                          mode: avatar.mode,
-                          presetId: avatar.presetId,
-                          skinToneHex: avatar.skinToneHex,
-                          hairStyle: avatar.hairStyle,
-                          hairColorHex: avatar.hairColorHex,
-                          heightCm: v.round(),
-                          weightKg: avatar.weightKg,
-                          photoMediaId: avatar.photoMediaId,
-                          photoConsentGranted: avatar.photoConsentGranted,
-                          animationEnabled: avatar.animationEnabled,
+                    Semantics(
+                      label: 'Estimasi Tinggi Badan',
+                      child: Slider(
+                        min: 140,
+                        max: 210,
+                        value: avatar.heightCm.toDouble().clamp(140, 210),
+                        semanticFormatterCallback: (v) => '${v.round()} cm',
+                        onChanged: (v) => _updateAvatar(
+                          AvatarProfileEntity(
+                            id: avatar.id,
+                            mode: avatar.mode,
+                            presetId: avatar.presetId,
+                            skinToneHex: avatar.skinToneHex,
+                            hairStyle: avatar.hairStyle,
+                            hairColorHex: avatar.hairColorHex,
+                            heightCm: v.round(),
+                            weightKg: avatar.weightKg,
+                            photoMediaId: avatar.photoMediaId,
+                            photoConsentGranted: avatar.photoConsentGranted,
+                            animationEnabled: avatar.animationEnabled,
+                          ),
                         ),
                       ),
                     ),
                     Text('Estimasi Berat: ${avatar.weightKg} kg',
                         style: AppTypography.label),
-                    Slider(
-                      min: 40,
-                      max: 140,
-                      value: avatar.weightKg.toDouble().clamp(40, 140),
-                      onChanged: (v) => _updateAvatar(
-                        AvatarProfileEntity(
-                          id: avatar.id,
-                          mode: avatar.mode,
-                          presetId: avatar.presetId,
-                          skinToneHex: avatar.skinToneHex,
-                          hairStyle: avatar.hairStyle,
-                          hairColorHex: avatar.hairColorHex,
-                          heightCm: avatar.heightCm,
-                          weightKg: v.round(),
-                          photoMediaId: avatar.photoMediaId,
-                          photoConsentGranted: avatar.photoConsentGranted,
-                          animationEnabled: avatar.animationEnabled,
+                    Semantics(
+                      label: 'Estimasi Berat Badan',
+                      child: Slider(
+                        min: 40,
+                        max: 140,
+                        value: avatar.weightKg.toDouble().clamp(40, 140),
+                        semanticFormatterCallback: (v) => '${v.round()} kg',
+                        onChanged: (v) => _updateAvatar(
+                          AvatarProfileEntity(
+                            id: avatar.id,
+                            mode: avatar.mode,
+                            presetId: avatar.presetId,
+                            skinToneHex: avatar.skinToneHex,
+                            hairStyle: avatar.hairStyle,
+                            hairColorHex: avatar.hairColorHex,
+                            heightCm: avatar.heightCm,
+                            weightKg: v.round(),
+                            photoMediaId: avatar.photoMediaId,
+                            photoConsentGranted: avatar.photoConsentGranted,
+                            animationEnabled: avatar.animationEnabled,
+                          ),
                         ),
                       ),
                     ),
@@ -365,8 +428,13 @@ class _AvatarStudioScreenState extends ConsumerState<AvatarStudioScreen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Avatar Berbasis Foto (Opsional)',
-                        style: AppTypography.title),
+                    Semantics(
+                      header: true,
+                      child: const Text(
+                        'Avatar Berbasis Foto (Opsional)',
+                        style: AppTypography.title,
+                      ),
+                    ),
                     const SizedBox(height: AppSpacing.xxs),
                     Text(
                       avatar.mode == 'photo_derived'

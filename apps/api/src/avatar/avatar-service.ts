@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { AvatarProfileInput } from '@my-wardrobe/api-contracts';
 import { AppError } from '../errors/app-error.js';
+import type { MediaRepository } from '../media/media-repository.js';
+import type { CloudObjectStorage } from '../media/storage-service.js';
 
 export interface AvatarProfileEntity {
   id: string;
@@ -57,6 +59,11 @@ export interface AvatarService {
 export class InMemoryAvatarService implements AvatarService {
   private readonly profiles = new Map<string, AvatarProfileEntity>();
 
+  constructor(
+    private readonly mediaRepository?: MediaRepository,
+    private readonly storage?: CloudObjectStorage,
+  ) {}
+
   async getProfile(userId: string): Promise<AvatarProfileEntity> {
     const existing = this.profiles.get(userId);
     if (existing) return existing;
@@ -95,6 +102,15 @@ export class InMemoryAvatarService implements AvatarService {
       if (!input.photoMediaId) {
         throw AppError.validation('photoMediaId is required when mode is photo_derived');
       }
+      if (this.mediaRepository) {
+        const media = await this.mediaRepository.findById(input.photoMediaId);
+        if (!media) {
+          throw AppError.notFound('Avatar photo media asset not found');
+        }
+        if (media.userId !== userId) {
+          throw AppError.forbidden('Avatar photo media asset belongs to another user');
+        }
+      }
     }
 
     const existing = await this.getProfile(userId);
@@ -126,6 +142,7 @@ export class InMemoryAvatarService implements AvatarService {
 
   async deletePhotoDerivedData(userId: string): Promise<AvatarProfileEntity> {
     const existing = await this.getProfile(userId);
+    const photoMediaId = existing.photoMediaId;
     const updated: AvatarProfileEntity = {
       ...existing,
       mode: 'preset',
@@ -136,6 +153,12 @@ export class InMemoryAvatarService implements AvatarService {
       updatedAt: new Date().toISOString(),
     };
     this.profiles.set(userId, updated);
+    if (photoMediaId && this.mediaRepository) {
+      const deletedMedia = await this.mediaRepository.deleteByIdForUser(userId, photoMediaId);
+      if (deletedMedia && this.storage) {
+        await this.storage.deleteObject(deletedMedia.objectKey);
+      }
+    }
     return updated;
   }
 

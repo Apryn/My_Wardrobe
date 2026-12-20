@@ -19,6 +19,9 @@ export interface MediaRepository {
     record: Omit<MediaAssetRecord, 'width' | 'height' | 'uploadStatus' | 'deletedAt'>,
   ): Promise<MediaAssetRecord>;
   findById(mediaId: string): Promise<MediaAssetRecord | null>;
+  findByIdIncludingDeleted(mediaId: string): Promise<MediaAssetRecord | null>;
+  listObjectKeysForUser(userId: string): Promise<string[]>;
+  deleteByIdForUser(userId: string, mediaId: string): Promise<MediaAssetRecord | null>;
   markUploaded(params: {
     mediaId: string;
     userId: string;
@@ -51,6 +54,21 @@ export class InMemoryMediaRepository implements MediaRepository {
     const rec = this.records.get(mediaId);
     if (!rec || rec.deletedAt !== null) return null;
     return rec;
+  }
+
+  async findByIdIncludingDeleted(mediaId: string): Promise<MediaAssetRecord | null> {
+    return this.records.get(mediaId) ?? null;
+  }
+
+  async listObjectKeysForUser(userId: string): Promise<string[]> {
+    return [...this.records.values()].filter((r) => r.userId === userId).map((r) => r.objectKey);
+  }
+
+  async deleteByIdForUser(userId: string, mediaId: string): Promise<MediaAssetRecord | null> {
+    const existing = this.records.get(mediaId);
+    if (!existing || existing.userId !== userId) return null;
+    this.records.delete(mediaId);
+    return existing;
   }
 
   async markUploaded(params: {
@@ -133,6 +151,7 @@ export class PostgresMediaRepository implements MediaRepository {
          byte_size = EXCLUDED.byte_size,
          checksum_sha256 = EXCLUDED.checksum_sha256,
          upload_status = 'pending',
+         deleted_at = NULL,
          updated_at = NOW()
        WHERE media_assets.user_id = EXCLUDED.user_id
        RETURNING id, user_id, item_id, object_key, mime_type, byte_size, width, height, checksum_sha256, upload_status, deleted_at`,
@@ -159,6 +178,43 @@ export class PostgresMediaRepository implements MediaRepository {
        FROM media_assets
        WHERE id = $1 AND deleted_at IS NULL`,
       [mediaId],
+    );
+    return res.rows[0] ? mapMediaRow(res.rows[0]) : null;
+  }
+
+  async findByIdIncludingDeleted(mediaId: string): Promise<MediaAssetRecord | null> {
+    const res = await this.db.query<MediaAssetRow>(
+      `SELECT id, user_id, item_id, object_key, mime_type, byte_size, width, height, checksum_sha256, upload_status, deleted_at
+       FROM media_assets
+       WHERE id = $1`,
+      [mediaId],
+    );
+    return res.rows[0] ? mapMediaRow(res.rows[0]) : null;
+  }
+
+  async listObjectKeysForUser(userId: string): Promise<string[]> {
+    const res = await this.db.query<{ object_key: string; thumbnail_object_key: string | null }>(
+      `SELECT object_key, thumbnail_object_key
+       FROM media_assets
+       WHERE user_id = $1`,
+      [userId],
+    );
+    const keys: string[] = [];
+    for (const row of res.rows) {
+      keys.push(row.object_key);
+      if (row.thumbnail_object_key) {
+        keys.push(row.thumbnail_object_key);
+      }
+    }
+    return keys;
+  }
+
+  async deleteByIdForUser(userId: string, mediaId: string): Promise<MediaAssetRecord | null> {
+    const res = await this.db.query<MediaAssetRow>(
+      `DELETE FROM media_assets
+       WHERE id = $1 AND user_id = $2
+       RETURNING id, user_id, item_id, object_key, mime_type, byte_size, width, height, checksum_sha256, upload_status, deleted_at`,
+      [mediaId, userId],
     );
     return res.rows[0] ? mapMediaRow(res.rows[0]) : null;
   }

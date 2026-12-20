@@ -9,6 +9,7 @@ import type {
 } from '@my-wardrobe/api-contracts';
 import type { DatabaseClient } from '../db/types.js';
 import { AppError } from '../errors/app-error.js';
+import type { MediaRepository } from '../media/media-repository.js';
 import {
   DEFAULT_CATEGORIES,
   DEFAULT_COLORS,
@@ -135,6 +136,7 @@ function mapColor(row: ColorRow): ColorEntity {
 function parseClothingStatus(status: string): ClothingStatus {
   if (
     status === 'available' ||
+    status === 'worn' ||
     status === 'packed' ||
     status === 'laundry' ||
     status === 'archived'
@@ -172,31 +174,36 @@ export class PostgresWardrobeService implements WardrobeService {
     Array<{ type: string; summary: string; timestamp: string }>
   >();
 
-  constructor(private readonly db: DatabaseClient) {}
+  constructor(
+    private readonly db: DatabaseClient,
+    private readonly mediaRepository?: MediaRepository,
+  ) {}
 
   async ensureSeeded(userId: string): Promise<void> {
-    const [locCount, catCount, colCount] = await Promise.all([
-      this.db.query<{ cnt: string | number }>(
-        'SELECT COUNT(*) AS cnt FROM locations WHERE user_id = $1',
-        [userId],
-      ),
-      this.db.query<{ cnt: string | number }>(
-        'SELECT COUNT(*) AS cnt FROM categories WHERE user_id = $1',
-        [userId],
-      ),
-      this.db.query<{ cnt: string | number }>(
-        'SELECT COUNT(*) AS cnt FROM colors WHERE user_id = $1',
-        [userId],
-      ),
-    ]);
-
-    const needLocations = Number(locCount.rows[0]?.cnt ?? 0) === 0;
-    const needCategories = Number(catCount.rows[0]?.cnt ?? 0) === 0;
-    const needColors = Number(colCount.rows[0]?.cnt ?? 0) === 0;
-
-    if (!needLocations && !needCategories && !needColors) return;
-
     await this.db.withTransaction(async (tx) => {
+      await tx.query("SELECT pg_advisory_xact_lock(hashtext('seed:' || $1))", [userId]);
+
+      const [locCount, catCount, colCount] = await Promise.all([
+        tx.query<{ cnt: string | number }>(
+          'SELECT COUNT(*) AS cnt FROM locations WHERE user_id = $1',
+          [userId],
+        ),
+        tx.query<{ cnt: string | number }>(
+          'SELECT COUNT(*) AS cnt FROM categories WHERE user_id = $1',
+          [userId],
+        ),
+        tx.query<{ cnt: string | number }>(
+          'SELECT COUNT(*) AS cnt FROM colors WHERE user_id = $1',
+          [userId],
+        ),
+      ]);
+
+      const needLocations = Number(locCount.rows[0]?.cnt ?? 0) === 0;
+      const needCategories = Number(catCount.rows[0]?.cnt ?? 0) === 0;
+      const needColors = Number(colCount.rows[0]?.cnt ?? 0) === 0;
+
+      if (!needLocations && !needCategories && !needColors) return;
+
       if (needLocations) {
         for (const loc of DEFAULT_LOCATIONS) {
           await tx.query(
@@ -480,6 +487,22 @@ export class PostgresWardrobeService implements WardrobeService {
     if (input.categoryId) await this.getOwnedCategory(userId, input.categoryId);
     if (input.locationId) await this.getOwnedLocation(userId, input.locationId);
     if (input.primaryColorId) await this.getOwnedColor(userId, input.primaryColorId);
+    if (input.primaryMediaId) {
+      const media = this.mediaRepository
+        ? await this.mediaRepository.findById(input.primaryMediaId)
+        : await this.db
+            .query<{ id: string; user_id: string }>(
+              'SELECT id, user_id FROM media_assets WHERE id = $1 AND deleted_at IS NULL',
+              [input.primaryMediaId],
+            )
+            .then((r) => (r.rows[0] ? { id: r.rows[0].id, userId: r.rows[0].user_id } : null));
+      if (!media) {
+        throw AppError.notFound('Primary media asset not found');
+      }
+      if (media.userId !== userId) {
+        throw AppError.forbidden('Primary media asset belongs to another user');
+      }
+    }
   }
 
   async listItems(
@@ -534,7 +557,6 @@ export class PostgresWardrobeService implements WardrobeService {
   }
 
   async getOwnedItem(userId: string, id: string): Promise<ClothingItemEntity> {
-    await this.ensureSeeded(userId);
     const res = await this.db.query<ClothingItemRow>(
       `SELECT id, user_id, name, brand, size, notes, category_id, location_id, primary_color_id,
               primary_media_id, status, is_favorite, wear_count, version, created_at, updated_at, deleted_at

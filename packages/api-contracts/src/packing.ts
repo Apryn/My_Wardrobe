@@ -20,7 +20,7 @@ export const PackingListInputSchema = z.object({
     .nullable()
     .optional(),
   notes: z.string().trim().max(1000).nullable().optional(),
-  clothingItemIds: z.array(z.string().uuid()).default([]),
+  clothingItemIds: z.array(z.string().uuid()).max(100).default([]),
 });
 export type PackingListInput = z.infer<typeof PackingListInputSchema>;
 

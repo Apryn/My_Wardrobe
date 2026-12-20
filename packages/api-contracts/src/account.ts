@@ -2,7 +2,18 @@ import { z } from 'zod';
 
 export const ProfileUpdateInputSchema = z.object({
   displayName: z.string().trim().min(1).max(100).optional(),
-  avatarUrl: z.string().url().nullable().optional(),
+  avatarUrl: z
+    .string()
+    .url()
+    .refine((value) => {
+      try {
+        return new URL(value).protocol === 'https:';
+      } catch {
+        return false;
+      }
+    }, 'avatarUrl must use the https:// protocol')
+    .nullable()
+    .optional(),
 });
 export type ProfileUpdateInput = z.infer<typeof ProfileUpdateInputSchema>;
 

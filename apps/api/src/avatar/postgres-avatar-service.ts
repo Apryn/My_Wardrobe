@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import type { AvatarProfileInput } from '@my-wardrobe/api-contracts';
 import type { DatabaseClient } from '../db/types.js';
 import { AppError } from '../errors/app-error.js';
+import type { MediaRepository } from '../media/media-repository.js';
+import type { CloudObjectStorage } from '../media/storage-service.js';
 import {
   AVATAR_DISCLAIMER,
   type AvatarProfileEntity,
@@ -60,7 +62,11 @@ function mapAvatarRow(row: AvatarRow): AvatarProfileEntity {
 }
 
 export class PostgresAvatarService implements AvatarService {
-  constructor(private readonly db: DatabaseClient) {}
+  constructor(
+    private readonly db: DatabaseClient,
+    private readonly mediaRepository?: MediaRepository,
+    private readonly storage?: CloudObjectStorage,
+  ) {}
 
   async getProfile(userId: string): Promise<AvatarProfileEntity> {
     const existingRes = await this.db.query<AvatarRow>(
@@ -98,6 +104,20 @@ export class PostgresAvatarService implements AvatarService {
       }
       if (!input.photoMediaId) {
         throw AppError.validation('photoMediaId is required when mode is photo_derived');
+      }
+      const media = this.mediaRepository
+        ? await this.mediaRepository.findById(input.photoMediaId)
+        : await this.db
+            .query<{ id: string; user_id: string }>(
+              'SELECT id, user_id FROM media_assets WHERE id = $1 AND deleted_at IS NULL',
+              [input.photoMediaId],
+            )
+            .then((r) => (r.rows[0] ? { id: r.rows[0].id, userId: r.rows[0].user_id } : null));
+      if (!media) {
+        throw AppError.notFound('Avatar photo media asset not found');
+      }
+      if (media.userId !== userId) {
+        throw AppError.forbidden('Avatar photo media asset belongs to another user');
       }
     }
 
@@ -153,22 +173,51 @@ export class PostgresAvatarService implements AvatarService {
   }
 
   async deletePhotoDerivedData(userId: string): Promise<AvatarProfileEntity> {
-    await this.getProfile(userId);
-    const res = await this.db.query<AvatarRow>(
-      `UPDATE avatar_profiles
-       SET mode = 'preset',
-           photo_media_id = NULL,
-           photo_consent_granted = FALSE,
-           photo_consent_at = NULL,
-           version = version + 1,
-           updated_at = NOW()
-       WHERE user_id = $1
-       RETURNING id, user_id, mode, preset_id, model_asset_path, skin_tone_hex, hair_style,
-                 hair_color_hex, height_cm, weight_kg, photo_media_id, photo_consent_granted,
-                 photo_consent_at, retention_days, animation_enabled, version, updated_at`,
-      [userId],
-    );
-    return mapAvatarRow(res.rows[0]!);
+    const existing = await this.getProfile(userId);
+    const { updatedRow, deletedObjectKeys } = await this.db.withTransaction(async (tx) => {
+      const res = await tx.query<AvatarRow>(
+        `UPDATE avatar_profiles
+         SET mode = 'preset',
+             photo_media_id = NULL,
+             photo_consent_granted = FALSE,
+             photo_consent_at = NULL,
+             version = version + 1,
+             updated_at = NOW()
+         WHERE user_id = $1
+         RETURNING id, user_id, mode, preset_id, model_asset_path, skin_tone_hex, hair_style,
+                   hair_color_hex, height_cm, weight_kg, photo_media_id, photo_consent_granted,
+                   photo_consent_at, retention_days, animation_enabled, version, updated_at`,
+        [userId],
+      );
+
+      const keys: string[] = [];
+      if (existing.photoMediaId) {
+        const mediaRes = await tx.query<{
+          object_key: string;
+          thumbnail_object_key: string | null;
+        }>(
+          `DELETE FROM media_assets
+           WHERE id = $1 AND user_id = $2
+           RETURNING object_key, thumbnail_object_key`,
+          [existing.photoMediaId, userId],
+        );
+        const mediaRow = mediaRes.rows[0];
+        if (mediaRow) {
+          keys.push(mediaRow.object_key);
+          if (mediaRow.thumbnail_object_key) {
+            keys.push(mediaRow.thumbnail_object_key);
+          }
+        }
+      }
+
+      return { updatedRow: res.rows[0]!, deletedObjectKeys: keys };
+    });
+
+    if (this.storage && deletedObjectKeys.length > 0) {
+      await Promise.allSettled(deletedObjectKeys.map((key) => this.storage!.deleteObject(key)));
+    }
+
+    return mapAvatarRow(updatedRow);
   }
 
   async purgeUserData(userId: string): Promise<void> {

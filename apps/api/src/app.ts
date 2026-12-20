@@ -81,6 +81,17 @@ export interface BuiltApp {
   db: DatabaseClient;
 }
 
+function parseTrustProxy(raw: string): boolean | string | string[] {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === 'false' || trimmed === '0') return false;
+  if (trimmed === 'true') return true;
+  const parts = trimmed
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return parts.length === 1 ? parts[0]! : parts;
+}
+
 export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
   const { config } = options;
   const db = options.db ?? new PostgresDatabaseClient(config);
@@ -90,6 +101,7 @@ export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
       : config.NODE_ENV !== 'test';
 
   const app = Fastify({
+    trustProxy: parseTrustProxy(config.TRUST_PROXY),
     logger:
       config.NODE_ENV === 'test'
         ? false
@@ -152,13 +164,15 @@ export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
 
   const wardrobeService =
     options.wardrobeService ??
-    (usePostgres ? new PostgresWardrobeService(db) : new InMemoryWardrobeService());
+    (usePostgres
+      ? new PostgresWardrobeService(db, mediaRepository)
+      : new InMemoryWardrobeService(mediaRepository));
 
   const outfitService =
     options.outfitService ??
     (usePostgres
-      ? new PostgresOutfitService(db, wardrobeService)
-      : new InMemoryOutfitService(wardrobeService));
+      ? new PostgresOutfitService(db, wardrobeService, mediaRepository)
+      : new InMemoryOutfitService(wardrobeService, mediaRepository));
 
   const packingService =
     options.packingService ??
@@ -168,7 +182,9 @@ export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
 
   const avatarService =
     options.avatarService ??
-    (usePostgres ? new PostgresAvatarService(db) : new InMemoryAvatarService());
+    (usePostgres
+      ? new PostgresAvatarService(db, mediaRepository, storage)
+      : new InMemoryAvatarService(mediaRepository, storage));
 
   const accountRepository =
     options.accountRepository ??
@@ -188,6 +204,9 @@ export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
     () => stylistService,
     accountRepository,
     syncCoordinator,
+    mediaRepository,
+    storage,
+    usePostgres ? db : undefined,
   );
 
   stylistService = new GeminiStylistService(
@@ -218,6 +237,8 @@ export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
     googleVerifier,
     sessionService,
     authMiddleware,
+    authRateLimitMax: config.AUTH_RATE_LIMIT_MAX,
+    authRateLimitWindowMs: config.AUTH_RATE_LIMIT_WINDOW_MS,
   });
 
   await registerMediaRoutes(app, {

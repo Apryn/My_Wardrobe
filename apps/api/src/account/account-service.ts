@@ -8,7 +8,10 @@ import type {
 import type { AuthRepository } from '../auth/session-service.js';
 import type { GeminiStylistService } from '../ai/gemini-stylist-service.js';
 import type { AvatarService } from '../avatar/avatar-service.js';
+import type { DatabaseClient } from '../db/types.js';
 import { AppError } from '../errors/app-error.js';
+import type { MediaRepository } from '../media/media-repository.js';
+import type { CloudObjectStorage } from '../media/storage-service.js';
 import type { OutfitService } from '../outfits/outfit-service.js';
 import type { PackingService } from '../packing/packing-service.js';
 import type { SyncCoordinator } from '../sync/sync-service.js';
@@ -68,6 +71,9 @@ export class AccountService {
     private readonly getStylistService: () => GeminiStylistService | null,
     accountRepository?: AccountRepository,
     private readonly syncCoordinator?: SyncCoordinator,
+    private readonly mediaRepository?: MediaRepository,
+    private readonly storage?: CloudObjectStorage,
+    private readonly db?: DatabaseClient,
   ) {
     this.accountRepository = accountRepository ?? new InMemoryAccountRepository();
   }
@@ -200,20 +206,6 @@ export class AccountService {
       ? now
       : new Date(now.getTime() + PRIVACY_POLICY_DOCUMENT.retentionDaysForDeletion * 86_400_000);
 
-    // Purge in FK-safe order (children -> parents) across all domain tables & revoke ALL active sessions
-    await this.packingService.purgeUserData(userId);
-    await this.outfitService.purgeUserData(userId);
-    await this.avatarService.purgeUserData(userId);
-    const stylist = this.getStylistService();
-    if (stylist) {
-      await stylist.purgeUserData(userId);
-    }
-    if (this.syncCoordinator?.purgeUserData) {
-      await this.syncCoordinator.purgeUserData(userId);
-    }
-    await this.wardrobeService.purgeUserData(userId);
-    await this.accountRepository.deletePreferences(userId);
-
     const record: AccountDeletionRecord = {
       id: randomUUID(),
       userId,
@@ -223,8 +215,99 @@ export class AccountService {
       scheduledPurgeAt: purgeAt.toISOString(),
       completedAt: input.immediate ? now.toISOString() : null,
     };
-    await this.accountRepository.createDeletionRequest(record);
-    await this.authRepository.softDeleteUser(userId);
+
+    let mediaObjectKeys: string[] = [];
+
+    if (this.db) {
+      mediaObjectKeys = await this.db.withTransaction(async (tx) => {
+        // 1. Revoke all active sessions and mark user deleted FIRST so concurrent requests are immediately rejected
+        await tx.query(
+          'UPDATE user_sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL',
+          [userId],
+        );
+        await tx.query('UPDATE users SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1', [
+          userId,
+        ]);
+
+        // 2. Collect all media object keys before deleting rows
+        const mediaRows = await tx.query<{
+          object_key: string;
+          thumbnail_object_key: string | null;
+        }>('SELECT object_key, thumbnail_object_key FROM media_assets WHERE user_id = $1', [
+          userId,
+        ]);
+        const keys: string[] = [];
+        for (const row of mediaRows.rows) {
+          keys.push(row.object_key);
+          if (row.thumbnail_object_key) keys.push(row.thumbnail_object_key);
+        }
+
+        // 3. Purge all domain tables in FK-safe child -> parent order inside the same transaction
+        await tx.query('DELETE FROM clothing_movements WHERE user_id = $1', [userId]);
+        await tx.query('DELETE FROM packing_items WHERE user_id = $1', [userId]);
+        await tx.query('DELETE FROM packing_lists WHERE user_id = $1', [userId]);
+        await tx.query('DELETE FROM outfit_logs WHERE user_id = $1', [userId]);
+        await tx.query('DELETE FROM outfit_items WHERE user_id = $1', [userId]);
+        await tx.query('DELETE FROM outfits WHERE user_id = $1', [userId]);
+        await tx.query('DELETE FROM avatar_profiles WHERE user_id = $1', [userId]);
+        await tx.query('DELETE FROM ai_chat_messages WHERE user_id = $1', [userId]);
+        await tx.query('DELETE FROM ai_usage_logs WHERE user_id = $1', [userId]);
+        await tx.query('DELETE FROM sync_idempotency_keys WHERE user_id = $1', [userId]);
+        await tx.query('DELETE FROM sync_change_log WHERE user_id = $1', [userId]);
+        await tx.query('UPDATE clothing_items SET primary_media_id = NULL WHERE user_id = $1', [
+          userId,
+        ]);
+        await tx.query('UPDATE media_assets SET item_id = NULL WHERE user_id = $1', [userId]);
+        await tx.query('DELETE FROM media_assets WHERE user_id = $1', [userId]);
+        await tx.query('DELETE FROM clothing_items WHERE user_id = $1', [userId]);
+        await tx.query('DELETE FROM locations WHERE user_id = $1', [userId]);
+        await tx.query('DELETE FROM categories WHERE user_id = $1', [userId]);
+        await tx.query('DELETE FROM colors WHERE user_id = $1', [userId]);
+        await tx.query('DELETE FROM user_preferences WHERE user_id = $1', [userId]);
+
+        await tx.query(
+          `INSERT INTO account_deletion_requests (
+             id, user_id, status, reason, requested_at, scheduled_purge_at, completed_at
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [
+            record.id,
+            record.userId,
+            record.status,
+            record.reason,
+            record.requestedAt,
+            record.scheduledPurgeAt,
+            record.completedAt,
+          ],
+        );
+
+        return keys;
+      });
+    } else {
+      // In-memory mode: revoke sessions & mark deleted first, then collect media keys & purge all services
+      await this.authRepository.softDeleteUser(userId);
+      if (this.mediaRepository) {
+        mediaObjectKeys = await this.mediaRepository.listObjectKeysForUser(userId);
+      }
+      await this.packingService.purgeUserData(userId);
+      await this.outfitService.purgeUserData(userId);
+      await this.avatarService.purgeUserData(userId);
+      const stylist = this.getStylistService();
+      if (stylist) {
+        await stylist.purgeUserData(userId);
+      }
+      if (this.syncCoordinator?.purgeUserData) {
+        await this.syncCoordinator.purgeUserData(userId);
+      }
+      await this.wardrobeService.purgeUserData(userId);
+      await this.accountRepository.deletePreferences(userId);
+      await this.accountRepository.createDeletionRequest(record);
+    }
+
+    if (this.storage && mediaObjectKeys.length > 0) {
+      await Promise.allSettled(mediaObjectKeys.map((key) => this.storage!.deleteObject(key)));
+    }
+
     return record;
   }
 }

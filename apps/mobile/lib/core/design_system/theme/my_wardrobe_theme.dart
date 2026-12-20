@@ -34,7 +34,8 @@ abstract final class MyWardrobeTheme {
       onSecondary: AppColors.textPrimary,
       error: AppColors.danger,
       onError: AppColors.dangerOn,
-      outline: border,
+      outline: AppColors.inputBorder,
+      outlineVariant: border,
     );
 
     return ThemeData(

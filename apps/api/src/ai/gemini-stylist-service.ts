@@ -30,7 +30,7 @@ export interface AiUsageLogEntity {
   promptTokens: number;
   outputTokens: number;
   estimatedCostUsd: number;
-  status: 'ok' | 'fallback' | 'rate_limited' | 'error';
+  status: 'pending' | 'ok' | 'fallback' | 'rate_limited' | 'error';
   latencyMs: number;
   createdAt: string;
 }
@@ -161,7 +161,11 @@ export class GeminiStylistService {
     };
   }
 
-  private async enforceQuotaAndConsent(userId: string, includePhotos: boolean): Promise<void> {
+  private async reserveQuotaAndVerifyConsent(
+    userId: string,
+    endpoint: string,
+    includePhotos: boolean,
+  ): Promise<string> {
     const prefs = await this.checkPreferences(userId);
     if (!prefs.aiEnabled) {
       throw AppError.forbidden('AI Stylist is disabled in user preferences');
@@ -171,14 +175,26 @@ export class GeminiStylistService {
         'Explicit photo AI consent is required before sending wardrobe images to AI',
       );
     }
-    const usage = await this.getDailyUsage(userId);
-    if (usage.dailyUsed >= usage.dailyLimit) {
+    const startOfDay = new Date();
+    startOfDay.setUTCHours(0, 0, 0, 0);
+    const usageLogId = randomUUID();
+    const reservation = await this.repository.reserveDailyQuotaSlot({
+      id: usageLogId,
+      userId,
+      endpoint,
+      model: this.config.GEMINI_MODEL,
+      sinceIso: startOfDay.toISOString(),
+      dailyLimit: this.config.AI_DAILY_LIMIT_PER_USER,
+      createdAt: new Date().toISOString(),
+    });
+    if (!reservation.reserved) {
       throw new AppError({
         statusCode: 429,
         code: 'RATE_LIMITED',
-        message: `Daily AI Stylist quota (${usage.dailyLimit}) reached`,
+        message: `Daily AI Stylist quota (${this.config.AI_DAILY_LIMIT_PER_USER}) reached`,
       });
     }
+    return usageLogId;
   }
 
   private async buildGroundedInventory(userId: string, locationId?: string) {
@@ -299,7 +315,11 @@ export class GeminiStylistService {
   }
 
   async recommend(userId: string, request: AiRecommendationRequest): Promise<AiStylistResponse> {
-    await this.enforceQuotaAndConsent(userId, request.includePhotos);
+    const usageLogId = await this.reserveQuotaAndVerifyConsent(
+      userId,
+      '/v1/ai/recommend',
+      request.includePhotos,
+    );
     const start = performance.now();
     const { items, inventory, validIds } = await this.buildGroundedInventory(
       userId,
@@ -319,6 +339,7 @@ export class GeminiStylistService {
     });
 
     return this.executeWithFallback({
+      usageLogId,
       userId,
       endpoint: '/v1/ai/recommend',
       prompt,
@@ -337,7 +358,11 @@ export class GeminiStylistService {
   }
 
   async chat(userId: string, request: AiChatRequest): Promise<AiStylistResponse> {
-    await this.enforceQuotaAndConsent(userId, request.includePhotos);
+    const usageLogId = await this.reserveQuotaAndVerifyConsent(
+      userId,
+      '/v1/ai/chat',
+      request.includePhotos,
+    );
     const start = performance.now();
     const { items, inventory, validIds } = await this.buildGroundedInventory(
       userId,
@@ -364,6 +389,7 @@ export class GeminiStylistService {
     });
 
     const response = await this.executeWithFallback({
+      usageLogId,
       userId,
       endpoint: '/v1/ai/chat',
       prompt,
@@ -397,6 +423,7 @@ export class GeminiStylistService {
   }
 
   private async executeWithFallback(params: {
+    usageLogId: string;
     userId: string;
     endpoint: string;
     prompt: string;
@@ -441,17 +468,14 @@ export class GeminiStylistService {
         const estimatedCostUsd = Number(
           ((res.promptTokens * 0.00025 + res.outputTokens * 0.001) / 1000).toFixed(6),
         );
-        await this.repository.recordUsageLog({
-          id: randomUUID(),
-          userId: params.userId,
-          endpoint: params.endpoint,
+        await this.repository.finalizeUsageLog({
+          id: params.usageLogId,
           model: this.config.GEMINI_MODEL,
           promptTokens: res.promptTokens,
           outputTokens: res.outputTokens,
           estimatedCostUsd,
           status: 'ok',
           latencyMs: Math.round(performance.now() - params.startMs),
-          createdAt: new Date().toISOString(),
         });
 
         const limitations =
@@ -484,17 +508,14 @@ export class GeminiStylistService {
         : 'GEMINI_API_KEY belum dikonfigurasi; menampilkan mode fallback tervalidasi dari koleksi nyata Anda.',
     });
 
-    await this.repository.recordUsageLog({
-      id: randomUUID(),
-      userId: params.userId,
-      endpoint: params.endpoint,
+    await this.repository.finalizeUsageLog({
+      id: params.usageLogId,
       model: 'wardrobe-deterministic-fallback',
       promptTokens: 0,
       outputTokens: 0,
       estimatedCostUsd: 0,
       status: 'fallback',
       latencyMs: Math.round(performance.now() - params.startMs),
-      createdAt: new Date().toISOString(),
     });
 
     return {

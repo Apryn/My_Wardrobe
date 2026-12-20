@@ -21,6 +21,19 @@ export async function registerHealthRoutes(
       deps.storage.checkHealth(),
     ]);
 
+    if (!dbHealth.ok) {
+      app.log.error(
+        { errMessage: dbHealth.message },
+        'Health check database dependency unavailable',
+      );
+    }
+    if (!storageHealth.ok) {
+      app.log.error(
+        { errMessage: storageHealth.message },
+        'Health check storage dependency unavailable',
+      );
+    }
+
     const overallStatus: HealthResponse['status'] =
       dbHealth.ok && storageHealth.ok ? 'ok' : dbHealth.ok ? 'degraded' : 'error';
 
@@ -35,12 +48,12 @@ export async function registerHealthRoutes(
         database: {
           status: dbHealth.ok ? 'up' : 'down',
           latencyMs: dbHealth.latencyMs,
-          ...(dbHealth.message ? { message: dbHealth.message } : {}),
+          message: dbHealth.ok ? 'Database reachable' : 'Database unavailable',
         },
         storage: {
           status: storageHealth.ok ? 'up' : 'down',
           latencyMs: storageHealth.latencyMs,
-          ...(storageHealth.message ? { message: storageHealth.message } : {}),
+          message: storageHealth.ok ? 'Storage configured' : 'Storage unavailable',
         },
       },
     };

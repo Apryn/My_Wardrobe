@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type {
+  ClothingStatus,
   PackingListInput,
   PackingListStatus,
   ReturnPackedItemsInput,
@@ -57,6 +58,26 @@ interface MovementRow {
   moved_at: Date | string;
 }
 
+interface ClothingItemRow {
+  id: string;
+  user_id: string;
+  name: string;
+  brand: string | null;
+  size: string | null;
+  notes: string | null;
+  category_id: string | null;
+  location_id: string | null;
+  primary_color_id: string | null;
+  primary_media_id: string | null;
+  status: string;
+  is_favorite: boolean;
+  wear_count: number;
+  version: number;
+  created_at: Date | string;
+  updated_at: Date | string;
+  deleted_at: Date | string | null;
+}
+
 function toIso(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
@@ -73,6 +94,41 @@ function toNullableDateOnly(value: Date | string | null): string | null {
 function parseListStatus(status: string): PackingListStatus {
   if (status === 'draft' || status === 'completed') return status;
   return 'active';
+}
+
+function parseClothingStatus(status: string): ClothingStatus {
+  if (
+    status === 'available' ||
+    status === 'worn' ||
+    status === 'packed' ||
+    status === 'laundry' ||
+    status === 'archived'
+  ) {
+    return status;
+  }
+  return 'available';
+}
+
+function mapClothingItem(row: ClothingItemRow): ClothingItemEntity {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    name: row.name,
+    brand: row.brand,
+    size: row.size,
+    notes: row.notes,
+    categoryId: row.category_id,
+    locationId: row.location_id,
+    primaryColorId: row.primary_color_id,
+    primaryMediaId: row.primary_media_id,
+    status: parseClothingStatus(row.status),
+    isFavorite: Boolean(row.is_favorite),
+    wearCount: Number(row.wear_count),
+    version: Number(row.version),
+    createdAt: toIso(row.created_at),
+    updatedAt: toIso(row.updated_at),
+    deletedAt: toNullableIso(row.deleted_at),
+  };
 }
 
 function mapPackingItem(row: PackingItemRow): PackingItemEntity {
@@ -108,11 +164,43 @@ function mapPackingList(row: PackingListRow, items: PackingItemEntity[]): Packin
   };
 }
 
+function inPlaceholders(startIndex: number, count: number): string {
+  return Array.from({ length: count }, (_, i) => `$${startIndex + i}`).join(', ');
+}
+
 export class PostgresPackingService implements PackingService {
   constructor(
     private readonly db: DatabaseClient,
     private readonly wardrobeService: WardrobeService,
   ) {}
+
+  private async batchValidateOwnedItems(
+    userId: string,
+    itemIds: string[],
+  ): Promise<ClothingItemEntity[]> {
+    const uniqueIds = [...new Set(itemIds)];
+    if (uniqueIds.length === 0) return [];
+    const res = await this.db.query<ClothingItemRow>(
+      `SELECT id, user_id, name, brand, size, notes, category_id, location_id, primary_color_id,
+              primary_media_id, status, is_favorite, wear_count, version, created_at, updated_at, deleted_at
+       FROM clothing_items
+       WHERE id IN (${inPlaceholders(1, uniqueIds.length)}) AND deleted_at IS NULL`,
+      uniqueIds,
+    );
+    const byId = new Map(res.rows.map((row) => [row.id, row]));
+    const ordered: ClothingItemEntity[] = [];
+    for (const id of uniqueIds) {
+      const row = byId.get(id);
+      if (!row) {
+        throw AppError.notFound('Clothing item not found');
+      }
+      if (row.user_id !== userId) {
+        throw AppError.forbidden('Clothing item belongs to another user');
+      }
+      ordered.push(mapClothingItem(row));
+    }
+    return ordered;
+  }
 
   private async loadPackingItems(userId: string, listId: string): Promise<PackingItemEntity[]> {
     const res = await this.db.query<PackingItemRow>(
@@ -135,13 +223,25 @@ export class PostgresPackingService implements PackingService {
        ORDER BY updated_at DESC`,
       [userId],
     );
+    if (res.rows.length === 0) return [];
 
-    const lists: PackingListEntity[] = [];
-    for (const row of res.rows) {
-      const items = await this.loadPackingItems(userId, row.id);
-      lists.push(mapPackingList(row, items));
+    const listIds = res.rows.map((r) => r.id);
+    const itemRes = await this.db.query<PackingItemRow>(
+      `SELECT id, user_id, packing_list_id, clothing_item_id, is_packed, packed_at,
+              original_location_id, returned_at
+       FROM packing_items
+       WHERE user_id = $1 AND packing_list_id IN (${inPlaceholders(2, listIds.length)})
+       ORDER BY created_at ASC`,
+      [userId, ...listIds],
+    );
+    const itemsByList = new Map<string, PackingItemEntity[]>();
+    for (const row of itemRes.rows) {
+      const list = itemsByList.get(row.packing_list_id) ?? [];
+      list.push(mapPackingItem(row));
+      itemsByList.set(row.packing_list_id, list);
     }
-    return lists;
+
+    return res.rows.map((row) => mapPackingList(row, itemsByList.get(row.id) ?? []));
   }
 
   async getOwnedList(userId: string, listId: string): Promise<PackingListEntity> {
@@ -177,11 +277,7 @@ export class PostgresPackingService implements PackingService {
       throw AppError.forbidden('Packing list identifier belongs to another user');
     }
 
-    const uniqueItemIds = [...new Set(input.clothingItemIds)];
-    const ownedItems: ClothingItemEntity[] = [];
-    for (const itemId of uniqueItemIds) {
-      ownedItems.push(await this.wardrobeService.getOwnedItem(userId, itemId));
-    }
+    const ownedItems = await this.batchValidateOwnedItems(userId, input.clothingItemIds);
 
     const { listRow, itemRows } = await this.db.withTransaction(async (tx) => {
       const lRes = existing
@@ -264,6 +360,8 @@ export class PostgresPackingService implements PackingService {
     }
 
     const now = new Date().toISOString();
+    const nextItemStatus: ClothingStatus = isPacked ? 'packed' : 'available';
+
     await this.db.withTransaction(async (tx) => {
       await tx.query(
         `UPDATE packing_items
@@ -274,15 +372,17 @@ export class PostgresPackingService implements PackingService {
         [listId, userId, clothingItemId, isPacked, isPacked ? now : null],
       );
       await tx.query(
+        `UPDATE clothing_items
+         SET status = $3, version = version + 1, updated_at = NOW()
+         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
+        [clothingItemId, userId, nextItemStatus],
+      );
+      await tx.query(
         `UPDATE packing_lists
          SET version = version + 1, updated_at = NOW()
          WHERE id = $1 AND user_id = $2`,
         [listId, userId],
       );
-    });
-
-    await this.wardrobeService.patchItemLocationAndStatus(userId, clothingItemId, {
-      status: isPacked ? 'packed' : 'available',
     });
 
     return this.getOwnedList(userId, listId);
@@ -293,63 +393,93 @@ export class PostgresPackingService implements PackingService {
     input: TransferClothingInput,
   ): Promise<{ items: ClothingItemEntity[]; movements: ClothingMovementEntity[] }> {
     const targetLocation = await this.wardrobeService.getOwnedLocation(userId, input.toLocationId);
-    const movedItems: ClothingItemEntity[] = [];
-    const createdMovements: ClothingMovementEntity[] = [];
+    if (input.packingListId) {
+      await this.getOwnedList(userId, input.packingListId);
+    }
 
-    for (const itemId of [...new Set(input.clothingItemIds)]) {
-      const current = await this.wardrobeService.getOwnedItem(userId, itemId);
-      let fromLocation = null;
-      if (current.locationId) {
-        try {
-          fromLocation = await this.wardrobeService.getOwnedLocation(userId, current.locationId);
-        } catch {
-          fromLocation = null;
-        }
+    const ownedItems = await this.batchValidateOwnedItems(userId, input.clothingItemIds);
+    const locationIds = [
+      ...new Set(ownedItems.map((i) => i.locationId).filter((id): id is string => Boolean(id))),
+    ];
+    const locationNameById = new Map<string, string>();
+    if (locationIds.length > 0) {
+      const locRes = await this.db.query<{ id: string; name: string }>(
+        `SELECT id, name FROM locations
+         WHERE user_id = $1 AND id IN (${inPlaceholders(2, locationIds.length)}) AND deleted_at IS NULL`,
+        [userId, ...locationIds],
+      );
+      for (const loc of locRes.rows) {
+        locationNameById.set(loc.id, loc.name);
+      }
+    }
+
+    const reason = input.reason ?? `Dipindahkan ke ${targetLocation.name}`;
+
+    const { movedItems, createdMovements } = await this.db.withTransaction(async (tx) => {
+      const updatedItems: ClothingItemEntity[] = [];
+      const movements: ClothingMovementEntity[] = [];
+
+      for (const current of ownedItems) {
+        const fromLocationId =
+          current.locationId && locationNameById.has(current.locationId)
+            ? current.locationId
+            : null;
+        const fromLocationName = fromLocationId
+          ? (locationNameById.get(fromLocationId) ?? null)
+          : null;
+
+        const itemRes = await tx.query<ClothingItemRow>(
+          `UPDATE clothing_items
+           SET location_id = $3, status = 'available', version = version + 1, updated_at = NOW()
+           WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+           RETURNING id, user_id, name, brand, size, notes, category_id, location_id, primary_color_id,
+                     primary_media_id, status, is_favorite, wear_count, version, created_at, updated_at, deleted_at`,
+          [current.id, userId, targetLocation.id],
+        );
+        const updated = mapClothingItem(itemRes.rows[0]!);
+        updatedItems.push(updated);
+
+        const moveId = randomUUID();
+        const mRes = await tx.query<{ moved_at: Date | string }>(
+          `INSERT INTO clothing_movements (
+             id, user_id, clothing_item_id, from_location_id, to_location_id, packing_list_id, reason
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           RETURNING moved_at`,
+          [
+            moveId,
+            userId,
+            updated.id,
+            fromLocationId,
+            targetLocation.id,
+            input.packingListId ?? null,
+            reason,
+          ],
+        );
+
+        movements.push({
+          id: moveId,
+          userId,
+          clothingItemId: updated.id,
+          clothingItemName: updated.name,
+          fromLocationId,
+          fromLocationName,
+          toLocationId: targetLocation.id,
+          toLocationName: targetLocation.name,
+          packingListId: input.packingListId ?? null,
+          reason,
+          movedAt: toIso(mRes.rows[0]!.moved_at),
+        });
       }
 
-      const updated = await this.wardrobeService.patchItemLocationAndStatus(userId, itemId, {
-        locationId: targetLocation.id,
-        status: 'available',
-      });
-      movedItems.push(updated);
+      return { movedItems: updatedItems, createdMovements: movements };
+    });
 
-      const moveId = randomUUID();
-      const reason = input.reason ?? `Dipindahkan ke ${targetLocation.name}`;
-      const mRes = await this.db.query<{ moved_at: Date | string }>(
-        `INSERT INTO clothing_movements (
-           id, user_id, clothing_item_id, from_location_id, to_location_id, packing_list_id, reason
-         )
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
-         RETURNING moved_at`,
-        [
-          moveId,
-          userId,
-          updated.id,
-          fromLocation?.id ?? null,
-          targetLocation.id,
-          input.packingListId ?? null,
-          reason,
-        ],
-      );
-
-      createdMovements.push({
-        id: moveId,
-        userId,
-        clothingItemId: updated.id,
-        clothingItemName: updated.name,
-        fromLocationId: fromLocation?.id ?? null,
-        fromLocationName: fromLocation?.name ?? null,
-        toLocationId: targetLocation.id,
-        toLocationName: targetLocation.name,
-        packingListId: input.packingListId ?? null,
-        reason,
-        movedAt: toIso(mRes.rows[0]!.moved_at),
-      });
-
+    for (const move of createdMovements) {
       this.wardrobeService.recordActivity(
         userId,
         'movement',
-        `${updated.name}: ${fromLocation?.name ?? 'Tanpa lokasi'} → ${targetLocation.name}`,
+        `${move.clothingItemName}: ${move.fromLocationName ?? 'Tanpa lokasi'} -> ${targetLocation.name}`,
       );
     }
 
@@ -362,90 +492,109 @@ export class PostgresPackingService implements PackingService {
     input: ReturnPackedItemsInput,
   ): Promise<{ list: PackingListEntity; movements: ClothingMovementEntity[] }> {
     const list = await this.getOwnedList(userId, listId);
-    const createdMovements: ClothingMovementEntity[] = [];
+    const matchingEntries = [...new Set(input.clothingItemIds)]
+      .map((id) => list.items.find((i) => i.clothingItemId === id))
+      .filter((e): e is PackingItemEntity => e !== undefined);
 
-    for (const itemId of [...new Set(input.clothingItemIds)]) {
-      const entry = list.items.find((i) => i.clothingItemId === itemId);
-      if (!entry) continue;
+    const ownedItems = await this.batchValidateOwnedItems(
+      userId,
+      matchingEntries.map((e) => e.clothingItemId),
+    );
+    const itemsById = new Map(ownedItems.map((i) => [i.id, i]));
 
-      const current = await this.wardrobeService.getOwnedItem(userId, itemId);
+    const candidateLocationIds = new Set<string>();
+    for (const entry of matchingEntries) {
+      const current = itemsById.get(entry.clothingItemId);
+      if (current?.locationId) candidateLocationIds.add(current.locationId);
       const targetLocId = entry.originalLocationId ?? list.originLocationId;
-      let fromLoc = null;
-      if (current.locationId) {
-        try {
-          fromLoc = await this.wardrobeService.getOwnedLocation(userId, current.locationId);
-        } catch {
-          fromLoc = null;
-        }
-      }
-      let toLoc = null;
-      if (targetLocId) {
-        try {
-          toLoc = await this.wardrobeService.getOwnedLocation(userId, targetLocId);
-        } catch {
-          toLoc = null;
-        }
-      }
+      if (targetLocId) candidateLocationIds.add(targetLocId);
+    }
 
-      await this.wardrobeService.patchItemLocationAndStatus(userId, itemId, {
-        locationId: toLoc?.id ?? current.locationId,
-        status: 'available',
-      });
+    const locationNameById = new Map<string, string>();
+    const candidateLocList = [...candidateLocationIds];
+    if (candidateLocList.length > 0) {
+      const locRes = await this.db.query<{ id: string; name: string }>(
+        `SELECT id, name FROM locations
+         WHERE user_id = $1 AND id IN (${inPlaceholders(2, candidateLocList.length)}) AND deleted_at IS NULL`,
+        [userId, ...candidateLocList],
+      );
+      for (const loc of locRes.rows) {
+        locationNameById.set(loc.id, loc.name);
+      }
+    }
 
-      const moveId = randomUUID();
-      const movedAt = await this.db.withTransaction(async (tx) => {
+    const createdMovements = await this.db.withTransaction(async (tx) => {
+      const movements: ClothingMovementEntity[] = [];
+
+      for (const entry of matchingEntries) {
+        const current = itemsById.get(entry.clothingItemId)!;
+        const targetLocCandidate = entry.originalLocationId ?? list.originLocationId;
+        const fromLocId =
+          current.locationId && locationNameById.has(current.locationId)
+            ? current.locationId
+            : null;
+        const toLocId =
+          targetLocCandidate && locationNameById.has(targetLocCandidate)
+            ? targetLocCandidate
+            : null;
+
+        await tx.query(
+          `UPDATE clothing_items
+           SET location_id = $3, status = 'available', version = version + 1, updated_at = NOW()
+           WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
+          [current.id, userId, toLocId ?? current.locationId],
+        );
+
         await tx.query(
           `UPDATE packing_items
            SET is_packed = FALSE, returned_at = NOW()
            WHERE packing_list_id = $1 AND user_id = $2 AND clothing_item_id = $3`,
-          [listId, userId, itemId],
+          [listId, userId, current.id],
         );
 
+        const moveId = randomUUID();
         const mRes = await tx.query<{ moved_at: Date | string }>(
           `INSERT INTO clothing_movements (
              id, user_id, clothing_item_id, from_location_id, to_location_id, packing_list_id, reason
            )
            VALUES ($1, $2, $3, $4, $5, $6, $7)
            RETURNING moved_at`,
-          [
-            moveId,
-            userId,
-            current.id,
-            fromLoc?.id ?? null,
-            toLoc?.id ?? null,
-            listId,
-            input.reason,
-          ],
+          [moveId, userId, current.id, fromLocId, toLocId, listId, input.reason],
         );
-        return mRes.rows[0]!.moved_at;
-      });
 
-      createdMovements.push({
-        id: moveId,
-        userId,
-        clothingItemId: current.id,
-        clothingItemName: current.name,
-        fromLocationId: fromLoc?.id ?? null,
-        fromLocationName: fromLoc?.name ?? null,
-        toLocationId: toLoc?.id ?? null,
-        toLocationName: toLoc?.name ?? null,
-        packingListId: listId,
-        reason: input.reason,
-        movedAt: toIso(movedAt),
-      });
-    }
+        movements.push({
+          id: moveId,
+          userId,
+          clothingItemId: current.id,
+          clothingItemName: current.name,
+          fromLocationId: fromLocId,
+          fromLocationName: fromLocId ? (locationNameById.get(fromLocId) ?? null) : null,
+          toLocationId: toLocId,
+          toLocationName: toLocId ? (locationNameById.get(toLocId) ?? null) : null,
+          packingListId: listId,
+          reason: input.reason,
+          movedAt: toIso(mRes.rows[0]!.moved_at),
+        });
+      }
 
-    const refreshedItems = await this.loadPackingItems(userId, listId);
-    const nextStatus: PackingListStatus = refreshedItems.every((i) => !i.isPacked)
-      ? 'completed'
-      : list.status;
+      const remainingPackedRes = await tx.query<{ cnt: string | number }>(
+        `SELECT COUNT(*) AS cnt
+         FROM packing_items
+         WHERE user_id = $1 AND packing_list_id = $2 AND is_packed = TRUE`,
+        [userId, listId],
+      );
+      const nextStatus: PackingListStatus =
+        Number(remainingPackedRes.rows[0]?.cnt ?? 0) === 0 ? 'completed' : list.status;
 
-    await this.db.query(
-      `UPDATE packing_lists
-       SET status = $3, version = version + 1, updated_at = NOW()
-       WHERE id = $1 AND user_id = $2`,
-      [listId, userId, nextStatus],
-    );
+      await tx.query(
+        `UPDATE packing_lists
+         SET status = $3, version = version + 1, updated_at = NOW()
+         WHERE id = $1 AND user_id = $2`,
+        [listId, userId, nextStatus],
+      );
+
+      return movements;
+    });
 
     const updatedList = await this.getOwnedList(userId, listId);
     return { list: updatedList, movements: createdMovements };
@@ -484,21 +633,22 @@ export class PostgresPackingService implements PackingService {
 
   async deletePackingList(userId: string, listId: string): Promise<void> {
     const list = await this.getOwnedList(userId, listId);
-    for (const item of list.items) {
-      if (item.isPacked) {
-        try {
-          await this.wardrobeService.patchItemLocationAndStatus(userId, item.clothingItemId, {
-            status: 'available',
-          });
-        } catch {
-          // Ignore deleted items
-        }
+    const packedItemIds = list.items.filter((i) => i.isPacked).map((i) => i.clothingItemId);
+
+    await this.db.withTransaction(async (tx) => {
+      if (packedItemIds.length > 0) {
+        await tx.query(
+          `UPDATE clothing_items
+           SET status = 'available', version = version + 1, updated_at = NOW()
+           WHERE user_id = $1 AND id IN (${inPlaceholders(2, packedItemIds.length)}) AND deleted_at IS NULL`,
+          [userId, ...packedItemIds],
+        );
       }
-    }
-    await this.db.query(
-      'UPDATE packing_lists SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1 AND user_id = $2',
-      [listId, userId],
-    );
+      await tx.query(
+        'UPDATE packing_lists SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1 AND user_id = $2',
+        [listId, userId],
+      );
+    });
   }
 
   async purgeUserData(userId: string): Promise<void> {

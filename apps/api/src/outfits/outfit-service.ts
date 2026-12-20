@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { OutfitInput, OutfitWearLogInput } from '@my-wardrobe/api-contracts';
 import { AppError } from '../errors/app-error.js';
+import type { MediaRepository } from '../media/media-repository.js';
 import type { ClothingItemEntity, WardrobeService } from '../wardrobe/wardrobe-service.js';
 
 export interface OutfitEntity {
@@ -54,7 +55,24 @@ export class InMemoryOutfitService implements OutfitService {
   private readonly outfits = new Map<string, OutfitEntity>();
   private readonly logs = new Map<string, OutfitWearLogEntity>();
 
-  constructor(private readonly wardrobeService: WardrobeService) {}
+  constructor(
+    private readonly wardrobeService: WardrobeService,
+    private readonly mediaRepository?: MediaRepository,
+  ) {}
+
+  private async validateOwnedReferenceMedia(
+    userId: string,
+    referenceMediaId?: string | null,
+  ): Promise<void> {
+    if (!referenceMediaId || !this.mediaRepository) return;
+    const media = await this.mediaRepository.findById(referenceMediaId);
+    if (!media) {
+      throw AppError.notFound('Reference media asset not found');
+    }
+    if (media.userId !== userId) {
+      throw AppError.forbidden('Reference media asset belongs to another user');
+    }
+  }
 
   private async validateOwnedClothingItems(userId: string, itemIds: string[]): Promise<string[]> {
     const uniqueIds = [...new Set(itemIds)];
@@ -102,6 +120,7 @@ export class InMemoryOutfitService implements OutfitService {
   }
 
   async createOutfit(userId: string, input: OutfitInput): Promise<OutfitWithItems> {
+    await this.validateOwnedReferenceMedia(userId, input.referenceMediaId);
     const itemIds = await this.validateOwnedClothingItems(userId, input.clothingItemIds);
     const id = input.id ?? randomUUID();
     const existing = this.outfits.get(id);
@@ -132,6 +151,7 @@ export class InMemoryOutfitService implements OutfitService {
 
   async updateOutfit(userId: string, id: string, input: OutfitInput): Promise<OutfitWithItems> {
     const current = await this.getOwnedOutfit(userId, id);
+    await this.validateOwnedReferenceMedia(userId, input.referenceMediaId);
     const itemIds = await this.validateOwnedClothingItems(userId, input.clothingItemIds);
     const updated: OutfitEntity = {
       ...current,

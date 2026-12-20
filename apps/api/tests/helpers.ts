@@ -22,6 +22,8 @@ export function createTestConfig(overrides: Record<string, string> = {}): AppCon
     CORS_ORIGIN: 'http://localhost:3000',
     RATE_LIMIT_MAX: '100',
     RATE_LIMIT_WINDOW_MS: '60000',
+    AUTH_RATE_LIMIT_MAX: '100',
+    AUTH_RATE_LIMIT_WINDOW_MS: '60000',
     DATABASE_URL: 'postgresql://wardrobe_test:test@localhost:5432/my_wardrobe_test',
     DATABASE_POOL_MAX: '5',
     DATABASE_SSL: 'false',
@@ -73,6 +75,25 @@ export function createPgMemDatabaseClient(): DatabaseClient {
     impure: true,
     implementation: () => crypto.randomUUID(),
   });
+  mem.public.registerFunction({
+    name: 'hashtext',
+    args: [mem.public.getType('text')],
+    returns: mem.public.getType('integer'),
+    implementation: (val: string) => {
+      let h = 0;
+      for (let i = 0; i < val.length; i += 1) {
+        h = (Math.imul(31, h) + val.charCodeAt(i)) | 0;
+      }
+      return h;
+    },
+  });
+  mem.public.registerFunction({
+    name: 'pg_advisory_xact_lock',
+    args: [mem.public.getType('integer')],
+    returns: mem.public.getType('integer'),
+    impure: true,
+    implementation: () => 0,
+  });
 
   // Allow CREATE EXTENSION IF NOT EXISTS "pgcrypto" to be a no-op in pg-mem
   mem.public.interceptQueries((sql) => {
@@ -86,7 +107,12 @@ export function createPgMemDatabaseClient(): DatabaseClient {
   const pool = new adapter.Pool();
 
   const normalizeSql = (sql: string) =>
-    sql.replace(/CREATE\s+EXTENSION\s+IF\s+NOT\s+EXISTS\s+[^;]+;/gi, '');
+    sql
+      .replace(/CREATE\s+EXTENSION\s+IF\s+NOT\s+EXISTS\s+[^;]+;/gi, '')
+      // pg-mem does not yet parse PG15+ column-targeted ON DELETE SET NULL (<col>); Real PG16 runs unmodified SQL
+      .replace(/ON\s+DELETE\s+SET\s+NULL\s*\([^)]+\)/gi, 'ON DELETE NO ACTION');
+
+  let txChain: Promise<unknown> = Promise.resolve();
 
   return {
     async query<T = QueryResultRow>(
@@ -102,26 +128,34 @@ export function createPgMemDatabaseClient(): DatabaseClient {
       };
     },
     async withTransaction<T>(fn: (tx: QueryExecutor) => Promise<T>): Promise<T> {
-      const client = await pool.connect();
-      try {
-        await client.query('BEGIN');
-        const tx: QueryExecutor = {
-          query: async <R = QueryResultRow>(sql: string, params?: readonly unknown[]) => {
-            const cleaned = normalizeSql(sql).trim();
-            if (!cleaned) return { rows: [], rowCount: 0 };
-            const res = await client.query(cleaned, params ? [...params] : undefined);
-            return { rows: res.rows as R[], rowCount: res.rowCount ?? res.rows.length };
-          },
-        };
-        const out = await fn(tx);
-        await client.query('COMMIT');
-        return out;
-      } catch (err) {
-        await client.query('ROLLBACK');
-        throw err;
-      } finally {
-        client.release();
-      }
+      const run = async (): Promise<T> => {
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          const tx: QueryExecutor = {
+            query: async <R = QueryResultRow>(sql: string, params?: readonly unknown[]) => {
+              const cleaned = normalizeSql(sql).trim();
+              if (!cleaned) return { rows: [], rowCount: 0 };
+              const res = await client.query(cleaned, params ? [...params] : undefined);
+              return { rows: res.rows as R[], rowCount: res.rowCount ?? res.rows.length };
+            },
+          };
+          const out = await fn(tx);
+          await client.query('COMMIT');
+          return out;
+        } catch (err) {
+          await client.query('ROLLBACK');
+          throw err;
+        } finally {
+          client.release();
+        }
+      };
+      const next = txChain.then(run, run);
+      txChain = next.then(
+        () => undefined,
+        () => undefined,
+      );
+      return next;
     },
     async ping() {
       await pool.query('SELECT 1');

@@ -199,11 +199,27 @@ class _AddEditClothingScreenState extends ConsumerState<AddEditClothingScreen> {
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
       children: [
         if (_errorText != null) ...[
-          AppCard(
-            child: Text(
-              _errorText!,
-              style:
-                  AppTypography.bodySecondary.copyWith(color: AppColors.danger),
+          Semantics(
+            liveRegion: true,
+            child: AppCard(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.error_outline_rounded,
+                    size: 18,
+                    color: AppColors.danger,
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  Expanded(
+                    child: Text(
+                      _errorText!,
+                      style: AppTypography.bodySecondary
+                          .copyWith(color: AppColors.danger),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: AppSpacing.md),
@@ -214,7 +230,10 @@ class _AddEditClothingScreenState extends ConsumerState<AddEditClothingScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Foto Pakaian', style: AppTypography.title),
+              Semantics(
+                header: true,
+                child: const Text('Foto Pakaian', style: AppTypography.title),
+              ),
               const SizedBox(height: AppSpacing.xs),
               const Text(
                 'Validasi format, orientasi EXIF, crop, kompresi, & penyimpanan offline otomatis.',
@@ -243,26 +262,43 @@ class _AddEditClothingScreenState extends ConsumerState<AddEditClothingScreen> {
                 ],
               ),
               const SizedBox(height: AppSpacing.sm),
-              Row(
-                children: [
-                  Expanded(
-                    child: AppButton(
-                      label: 'Kamera',
-                      icon: Icons.photo_camera_outlined,
-                      variant: AppButtonVariant.secondary,
-                      onPressed: () => _pickPhoto(MediaPickSource.camera),
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.xs),
-                  Expanded(
-                    child: AppButton(
-                      label: 'Galeri (Multi)',
-                      icon: Icons.photo_library_outlined,
-                      variant: AppButtonVariant.secondary,
-                      onPressed: _pickMultiplePhotos,
-                    ),
-                  ),
-                ],
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final stackButtons =
+                      MediaQuery.textScalerOf(context).scale(14) > 20 ||
+                          constraints.maxWidth < 320;
+                  final cameraBtn = AppButton(
+                    label: 'Kamera',
+                    icon: Icons.photo_camera_outlined,
+                    variant: AppButtonVariant.secondary,
+                    expand: stackButtons,
+                    onPressed: () => _pickPhoto(MediaPickSource.camera),
+                  );
+                  final galleryBtn = AppButton(
+                    label: 'Galeri (Multi)',
+                    icon: Icons.photo_library_outlined,
+                    variant: AppButtonVariant.secondary,
+                    expand: stackButtons,
+                    onPressed: _pickMultiplePhotos,
+                  );
+                  if (stackButtons) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        cameraBtn,
+                        const SizedBox(height: AppSpacing.xs),
+                        galleryBtn,
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: cameraBtn),
+                      const SizedBox(width: AppSpacing.xs),
+                      Expanded(child: galleryBtn),
+                    ],
+                  );
+                },
               ),
               if (_attachedMedia.isNotEmpty) ...[
                 const SizedBox(height: AppSpacing.sm),
@@ -284,12 +320,16 @@ class _AddEditClothingScreenState extends ConsumerState<AddEditClothingScreen> {
                                 width: 84,
                                 height: 84,
                                 fit: BoxFit.cover,
+                                semanticLabel: 'Foto pakaian ${idx + 1}',
                               )
-                            : Container(
-                                width: 84,
-                                height: 84,
-                                color: AppColors.surfaceElevated,
-                                child: const Icon(Icons.image_outlined),
+                            : Semantics(
+                                label: 'Foto pakaian ${idx + 1} tidak tersedia',
+                                child: Container(
+                                  width: 84,
+                                  height: 84,
+                                  color: AppColors.surfaceElevated,
+                                  child: const Icon(Icons.image_outlined),
+                                ),
                               ),
                       );
                     },
@@ -305,6 +345,8 @@ class _AddEditClothingScreenState extends ConsumerState<AddEditClothingScreen> {
           controller: _nameCtrl,
           label: 'Nama Pakaian *',
           hintText: 'Contoh: Kaos Heavyweight Hitam',
+          errorText:
+              _errorText == 'Nama pakaian wajib diisi' ? _errorText : null,
         ),
         const SizedBox(height: AppSpacing.md),
 
@@ -380,24 +422,38 @@ class _AddEditClothingScreenState extends ConsumerState<AddEditClothingScreen> {
         ),
         const SizedBox(height: AppSpacing.md),
 
-        Row(
-          children: [
-            Expanded(
-              child: AppTextField(
-                controller: _brandCtrl,
-                label: 'Brand (Opsional)',
-                hintText: 'Uniqlo, COS...',
-              ),
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            Expanded(
-              child: AppTextField(
-                controller: _sizeCtrl,
-                label: 'Ukuran (Opsional)',
-                hintText: 'M, L, 42...',
-              ),
-            ),
-          ],
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final stackFields =
+                MediaQuery.textScalerOf(context).scale(14) > 20 ||
+                    constraints.maxWidth < 320;
+            final brandField = AppTextField(
+              controller: _brandCtrl,
+              label: 'Brand (Opsional)',
+              hintText: 'Uniqlo, COS...',
+            );
+            final sizeField = AppTextField(
+              controller: _sizeCtrl,
+              label: 'Ukuran (Opsional)',
+              hintText: 'M, L, 42...',
+            );
+            if (stackFields) {
+              return Column(
+                children: [
+                  brandField,
+                  const SizedBox(height: AppSpacing.sm),
+                  sizeField,
+                ],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: brandField),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(child: sizeField),
+              ],
+            );
+          },
         ),
         const SizedBox(height: AppSpacing.md),
 

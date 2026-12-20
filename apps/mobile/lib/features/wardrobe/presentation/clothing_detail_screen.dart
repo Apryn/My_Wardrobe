@@ -92,23 +92,25 @@ class ClothingDetailScreen extends ConsumerWidget {
                       final file = File(media.localPath);
                       return Semantics(
                         button: true,
+                        excludeSemantics: true,
                         label:
                             'Buka foto ${index + 1} dari ${photos.length} untuk ${item.name}',
-                        child: GestureDetector(
-                          onTap: () => PhotoLightboxViewer.open(
-                            context,
-                            imagePaths: photoPaths,
-                            initialIndex: index,
-                            title: item.name,
-                          ),
-                          child: ClipRRect(
-                            borderRadius: AppRadius.lgAll,
+                        child: Material(
+                          color: AppColors.surfaceElevated,
+                          borderRadius: AppRadius.lgAll,
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () => PhotoLightboxViewer.open(
+                              context,
+                              imagePaths: photoPaths,
+                              initialIndex: index,
+                              title: item.name,
+                            ),
                             child: Stack(
                               children: [
-                                Container(
+                                SizedBox(
                                   width: photos.length == 1 ? 320 : 220,
                                   height: 240,
-                                  color: AppColors.surfaceElevated,
                                   child: file.existsSync()
                                       ? Image.file(file, fit: BoxFit.cover)
                                       : const Center(
@@ -131,18 +133,20 @@ class ClothingDetailScreen extends ConsumerWidget {
                                       color: AppColors.scrim,
                                       borderRadius: AppRadius.smAll,
                                     ),
-                                    child: const Row(
+                                    child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        Icon(
+                                        const Icon(
                                           Icons.zoom_in_rounded,
                                           size: 14,
                                           color: AppColors.textPrimary,
                                         ),
-                                        SizedBox(width: 4),
+                                        const SizedBox(width: 4),
                                         Text(
                                           'Zoom',
-                                          style: AppTypography.caption,
+                                          style: AppTypography.caption.copyWith(
+                                            color: AppColors.textPrimary,
+                                          ),
                                         ),
                                       ],
                                     ),
@@ -162,7 +166,10 @@ class ClothingDetailScreen extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(item.name, style: AppTypography.headline),
+                    Semantics(
+                      header: true,
+                      child: Text(item.name, style: AppTypography.headline),
+                    ),
                     const SizedBox(height: AppSpacing.xs),
                     Text(
                       '$catName · $colName · $locName',
@@ -195,7 +202,13 @@ class ClothingDetailScreen extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Pindahkan Lokasi', style: AppTypography.title),
+                    Semantics(
+                      header: true,
+                      child: const Text(
+                        'Pindahkan Lokasi',
+                        style: AppTypography.title,
+                      ),
+                    ),
                     const SizedBox(height: AppSpacing.xs),
                     Wrap(
                       spacing: AppSpacing.xs,

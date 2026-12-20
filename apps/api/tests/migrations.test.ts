@@ -14,20 +14,22 @@ test('PostgreSQL migrations apply cleanly and are repeatable/idempotent', async 
 
   try {
     const firstRun = await runMigrations(db, migrationsDir);
-    assert.equal(firstRun.applied.length, 2);
+    assert.equal(firstRun.applied.length, 3);
     assert.equal(firstRun.applied[0], '0001_initial_schema.sql');
     assert.equal(firstRun.applied[1], '0002_full_wardrobe_domain.sql');
+    assert.equal(firstRun.applied[2], '0003_security_integrity_indexes.sql');
     assert.equal(firstRun.skipped.length, 0);
 
     // Repeat run must skip already-applied migrations without error
     const secondRun = await runMigrations(db, migrationsDir);
     assert.equal(secondRun.applied.length, 0);
-    assert.equal(secondRun.skipped.length, 2);
+    assert.equal(secondRun.skipped.length, 3);
 
     const applied = await getAppliedMigrations(db);
-    assert.equal(applied.length, 2);
+    assert.equal(applied.length, 3);
     assert.equal(applied[0]?.version, '0001');
     assert.equal(applied[1]?.version, '0002');
+    assert.equal(applied[2]?.version, '0003');
 
     // Verify key tables exist and work via PostgresAuthRepository
     const repo = new PostgresAuthRepository(db);
@@ -58,9 +60,9 @@ test('PostgreSQL migrations apply cleanly and are repeatable/idempotent', async 
       expiresAt: new Date(Date.now() + 60_000),
       revokedAt: null,
     });
-    assert.equal(await repo.isSessionActive(sessionId), true);
+    assert.equal(await repo.isSessionActive(sessionId, user.id), true);
     await repo.revokeSessionById(sessionId);
-    assert.equal(await repo.isSessionActive(sessionId), false);
+    assert.equal(await repo.isSessionActive(sessionId, user.id), false);
 
     // Verify DEFECT-C2 composite ownership FKs reject cross-user references at PostgreSQL layer
     const userB = await repo.upsertUserFromGoogle({
@@ -128,6 +130,36 @@ test('PostgreSQL migrations apply cleanly and are repeatable/idempotent', async 
         'INSERT INTO packing_items (id, user_id, packing_list_id, clothing_item_id) VALUES ($1, $2, $3, $4)',
         ['550e8400-e29b-41d4-a716-446655449097', user.id, packingUserA, itemUserB],
       ),
+    );
+
+    // Cross-user media_assets reference in clothing_items, outfits, and avatar_profiles MUST fail composite FK (0003)
+    const mediaUserB = '550e8400-e29b-41d4-a716-446655449096';
+    await db.query(
+      `INSERT INTO media_assets (id, user_id, object_key, mime_type, byte_size, checksum_sha256)
+       VALUES ($1, $2, $3, 'image/jpeg', 1234, $4)`,
+      [mediaUserB, userB.id, `users/${userB.id}/media/${mediaUserB}/original.jpg`, 'a'.repeat(64)],
+    );
+
+    await assert.rejects(() =>
+      db.query(
+        'INSERT INTO clothing_items (id, user_id, name, primary_media_id) VALUES ($1, $2, $3, $4)',
+        ['550e8400-e29b-41d4-a716-446655449095', user.id, 'Cross-Tenant Media Item', mediaUserB],
+      ),
+    );
+
+    await assert.rejects(() =>
+      db.query(
+        'INSERT INTO outfits (id, user_id, name, reference_media_id) VALUES ($1, $2, $3, $4)',
+        ['550e8400-e29b-41d4-a716-446655449094', user.id, 'Cross-Tenant Media Outfit', mediaUserB],
+      ),
+    );
+
+    await assert.rejects(() =>
+      db.query('INSERT INTO avatar_profiles (id, user_id, photo_media_id) VALUES ($1, $2, $3)', [
+        '550e8400-e29b-41d4-a716-446655449093',
+        user.id,
+        mediaUserB,
+      ]),
     );
   } finally {
     await db.close();

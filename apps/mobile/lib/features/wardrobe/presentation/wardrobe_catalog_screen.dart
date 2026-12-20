@@ -40,17 +40,21 @@ class WardrobeCatalogScreen extends ConsumerWidget {
         Row(
           children: [
             Expanded(
-              child: TextField(
-                onChanged: (value) {
-                  ref.read(wardrobeFilterProvider.notifier).state =
-                      filter.copyWith(searchQuery: value);
-                },
-                style: AppTypography.body,
-                decoration: const InputDecoration(
-                  hintText: 'Cari nama, brand, atau catatan...',
-                  prefixIcon: Icon(
-                    Icons.search_rounded,
-                    color: AppColors.textSecondary,
+              child: Semantics(
+                label: 'Cari pakaian',
+                textField: true,
+                child: TextField(
+                  onChanged: (value) {
+                    ref.read(wardrobeFilterProvider.notifier).state =
+                        filter.copyWith(searchQuery: value);
+                  },
+                  style: AppTypography.body,
+                  decoration: const InputDecoration(
+                    hintText: 'Cari nama, brand, atau catatan...',
+                    prefixIcon: Icon(
+                      Icons.search_rounded,
+                      color: AppColors.textSecondary,
+                    ),
                   ),
                 ),
               ),
@@ -88,10 +92,9 @@ class WardrobeCatalogScreen extends ConsumerWidget {
         const SizedBox(height: AppSpacing.xs),
 
         // Location & Status filter strip
-        SizedBox(
-          height: 40,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
             children: [
               FilterChip(
                 label: const Text('Semua Lokasi'),
@@ -135,10 +138,9 @@ class WardrobeCatalogScreen extends ConsumerWidget {
         const SizedBox(height: AppSpacing.xs),
 
         // Category & Color filter strip
-        SizedBox(
-          height: 40,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
             children: [
               if (filter.categoryId != null ||
                   filter.colorId != null ||

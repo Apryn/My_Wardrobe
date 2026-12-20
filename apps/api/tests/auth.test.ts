@@ -166,7 +166,7 @@ test('Auth routes verify Google sign-in, issue session, rotate refresh token, an
     const rotated = AuthSessionResponseSchema.parse(refreshRes.json());
     assert.notEqual(rotated.session.refreshToken, session.session.refreshToken);
 
-    // Old refresh token is invalidated
+    // Old refresh token replay triggers reuse detection (401 + revokes active session chain)
     const replayRes = await app.inject({
       method: 'POST',
       url: '/v1/auth/refresh',
@@ -174,12 +174,32 @@ test('Auth routes verify Google sign-in, issue session, rotate refresh token, an
     });
     assert.equal(replayRes.statusCode, 401);
 
-    // Logout revokes current refresh token AND invalidates current access token immediately (DEFECT-D1)
+    // Rotated access token is immediately revoked by refresh reuse detection
+    const rotatedAfterReplay = await app.inject({
+      method: 'GET',
+      url: '/v1/auth/me',
+      headers: { authorization: `Bearer ${rotated.session.accessToken}` },
+    });
+    assert.equal(rotatedAfterReplay.statusCode, 401);
+
+    // Sign in again to verify explicit logout revokes active refresh + access tokens immediately (DEFECT-D1)
+    const reloginRes = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/google',
+      payload: {
+        idToken: validToken,
+        deviceId: 'pixel-dev',
+        platform: 'android',
+      },
+    });
+    assert.equal(reloginRes.statusCode, 200);
+    const activeSession = AuthSessionResponseSchema.parse(reloginRes.json());
+
     const logoutRes = await app.inject({
       method: 'POST',
       url: '/v1/auth/logout',
-      headers: { authorization: `Bearer ${rotated.session.accessToken}` },
-      payload: { refreshToken: rotated.session.refreshToken },
+      headers: { authorization: `Bearer ${activeSession.session.accessToken}` },
+      payload: { refreshToken: activeSession.session.refreshToken },
     });
     assert.equal(logoutRes.statusCode, 204);
 
@@ -187,14 +207,14 @@ test('Auth routes verify Google sign-in, issue session, rotate refresh token, an
     const postLogoutMe = await app.inject({
       method: 'GET',
       url: '/v1/auth/me',
-      headers: { authorization: `Bearer ${rotated.session.accessToken}` },
+      headers: { authorization: `Bearer ${activeSession.session.accessToken}` },
     });
     assert.equal(postLogoutMe.statusCode, 401);
 
     const postLogoutSync = await app.inject({
       method: 'GET',
       url: '/v1/sync/pull',
-      headers: { authorization: `Bearer ${rotated.session.accessToken}` },
+      headers: { authorization: `Bearer ${activeSession.session.accessToken}` },
     });
     assert.equal(postLogoutSync.statusCode, 401);
 
@@ -209,7 +229,7 @@ test('Auth routes verify Google sign-in, issue session, rotate refresh token, an
     const postLogoutRefresh = await app.inject({
       method: 'POST',
       url: '/v1/auth/refresh',
-      payload: { refreshToken: rotated.session.refreshToken },
+      payload: { refreshToken: activeSession.session.refreshToken },
     });
     assert.equal(postLogoutRefresh.statusCode, 401);
   } finally {

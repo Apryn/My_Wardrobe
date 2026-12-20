@@ -34,7 +34,7 @@ export async function registerMediaRoutes(
       if (!userId) throw AppError.unauthorized();
       const parsed = SignedUploadRequestSchema.parse(request.body);
 
-      const existing = await deps.mediaRepository.findById(parsed.mediaId);
+      const existing = await deps.mediaRepository.findByIdIncludingDeleted(parsed.mediaId);
       if (existing && existing.userId !== userId) {
         throw AppError.forbidden('Media identifier belongs to another user');
       }
@@ -82,15 +82,23 @@ export async function registerMediaRoutes(
       if (!objectMeta.exists) {
         throw AppError.notFound('Uploaded media object was not found in storage');
       }
-      if (objectMeta.byteSize !== undefined && objectMeta.byteSize !== parsed.byteSize) {
+      if (objectMeta.byteSize === undefined || objectMeta.byteSize !== parsed.byteSize) {
         throw new AppError({
           statusCode: 400,
           code: 'MEDIA_INVALID',
           message: 'Uploaded object size does not match declared byteSize',
         });
       }
+      const normalizedContentType = objectMeta.contentType?.split(';')[0]?.trim().toLowerCase();
+      if (!normalizedContentType || normalizedContentType !== existing.mimeType.toLowerCase()) {
+        throw new AppError({
+          statusCode: 400,
+          code: 'MEDIA_INVALID',
+          message: 'Uploaded object Content-Type does not match declared MIME type',
+        });
+      }
       if (
-        objectMeta.sha256 !== undefined &&
+        !objectMeta.sha256 ||
         objectMeta.sha256.toLowerCase() !== parsed.checksumSha256.toLowerCase()
       ) {
         throw new AppError({
