@@ -6,12 +6,16 @@ class AppEnvironmentConfig {
     required this.apiBaseUrl,
     required this.googleServerClientId,
     required this.googleIosClientId,
+    this.enableInAppUpdater = true,
+    this.githubReleasesRepo = 'Apryn/My_Wardrobe',
   });
 
   final AppEnvironment environment;
   final String apiBaseUrl;
   final String googleServerClientId;
   final String googleIosClientId;
+  final bool enableInAppUpdater;
+  final String githubReleasesRepo;
 
   bool get isDevelopment => environment == AppEnvironment.development;
 
@@ -30,6 +34,14 @@ class AppEnvironmentConfig {
       'GOOGLE_IOS_CLIENT_ID',
       defaultValue: '',
     );
+    const enableInAppUpdater = bool.fromEnvironment(
+      'ENABLE_IN_APP_UPDATER',
+      defaultValue: true,
+    );
+    const githubReleasesRepo = String.fromEnvironment(
+      'GITHUB_RELEASES_REPO',
+      defaultValue: 'Apryn/My_Wardrobe',
+    );
 
     final environment = switch (envName.toLowerCase()) {
       'production' || 'prod' => AppEnvironment.production,
@@ -42,6 +54,8 @@ class AppEnvironmentConfig {
       apiBaseUrl: apiBaseUrl,
       googleServerClientId: serverClientId,
       googleIosClientId: iosClientId,
+      enableInAppUpdater: enableInAppUpdater,
+      githubReleasesRepo: githubReleasesRepo,
     );
   }
 }

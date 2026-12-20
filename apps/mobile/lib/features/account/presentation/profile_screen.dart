@@ -14,6 +14,7 @@ import '../../../core/design_system/widgets/app_state_views.dart';
 import '../../../core/design_system/widgets/app_text_field.dart';
 import '../../../core/di/providers.dart';
 import '../../media/domain/media_models.dart';
+import '../../updater/presentation/app_update_widgets.dart';
 import '../data/drift_account_repository.dart';
 
 class ProfileScreen extends ConsumerWidget {
@@ -483,6 +484,10 @@ class ProfileScreen extends ConsumerWidget {
             ),
           ),
         ),
+        const SizedBox(height: AppSpacing.md),
+
+        // App Update Card (In-App Direct APK Update)
+        const AppUpdateSectionCard(),
         const SizedBox(height: AppSpacing.md),
 
         // Tools & Legal

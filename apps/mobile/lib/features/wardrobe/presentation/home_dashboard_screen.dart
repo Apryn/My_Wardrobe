@@ -10,6 +10,7 @@ import '../../../core/design_system/tokens/app_typography.dart';
 import '../../../core/design_system/widgets/app_card.dart';
 import '../../../core/design_system/widgets/app_state_views.dart';
 import '../../../core/di/providers.dart';
+import '../../updater/presentation/app_update_widgets.dart';
 import '../domain/entities/wardrobe_entities.dart';
 
 Color parseHexColor(String hex) {
@@ -19,11 +20,29 @@ Color parseHexColor(String hex) {
   return Color(0xFF000000 | parsed);
 }
 
-class HomeDashboardScreen extends ConsumerWidget {
+class HomeDashboardScreen extends ConsumerStatefulWidget {
   const HomeDashboardScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HomeDashboardScreen> createState() =>
+      _HomeDashboardScreenState();
+}
+
+class _HomeDashboardScreenState extends ConsumerState<HomeDashboardScreen> {
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(() {
+      if (mounted) {
+        ref
+            .read(appUpdateControllerProvider.notifier)
+            .checkForUpdateSilentlyOnce();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final dashAsync = ref.watch(wardrobeDashboardProvider);
     final movementsAsync = ref.watch(clothingMovementsProvider);
 
@@ -39,6 +58,7 @@ class HomeDashboardScreen extends ConsumerWidget {
         return ListView(
           padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
           children: [
+            const AppUpdateBanner(),
             // Primary KPI Strip: Total, Mess, Rumah, Kategori
             Row(
               children: [

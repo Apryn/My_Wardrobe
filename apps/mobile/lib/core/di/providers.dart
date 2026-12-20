@@ -29,6 +29,10 @@ import '../../features/sync/data/sync_manager_impl.dart';
 import '../../features/sync/domain/sync_manager.dart';
 import '../../features/sync/domain/sync_models.dart';
 import '../../features/sync/domain/sync_transport.dart';
+import '../../features/updater/data/android_apk_installer_channel.dart';
+import '../../features/updater/data/app_update_service.dart';
+import '../../features/updater/domain/app_update_models.dart';
+import '../../features/updater/presentation/app_update_controller.dart';
 import '../../features/wardrobe/data/drift_wardrobe_repository.dart';
 import '../../features/wardrobe/domain/entities/wardrobe_entities.dart';
 import '../../features/wardrobe/domain/repositories/wardrobe_repository.dart';
@@ -272,4 +276,27 @@ final syncManagerProvider = Provider<SyncManager>((ref) {
 final syncStatusProvider = FutureProvider<SyncStatusSnapshot>((ref) {
   ref.watch(wardrobeRefreshTickProvider);
   return ref.watch(syncManagerProvider).getStatus();
+});
+
+final appUpdaterPlatformGatewayProvider =
+    Provider<AppUpdaterPlatformGateway>((ref) {
+  return MethodChannelAppUpdaterGateway();
+});
+
+final appUpdateServiceProvider = Provider<AppUpdateService>((ref) {
+  final env = ref.watch(appEnvironmentProvider);
+  return AppUpdateService(
+    platformGateway: ref.watch(appUpdaterPlatformGatewayProvider),
+    githubReleasesRepo: env.githubReleasesRepo,
+  );
+});
+
+final appUpdateControllerProvider =
+    StateNotifierProvider<AppUpdateController, AppUpdateState>((ref) {
+  final env = ref.watch(appEnvironmentProvider);
+  return AppUpdateController(
+    service: ref.watch(appUpdateServiceProvider),
+    connectivity: ref.watch(connectivityServiceProvider),
+    enabled: env.enableInAppUpdater,
+  );
 });

@@ -1,0 +1,5 @@
+# Copy to apps/mobile/android/key.properties (NEVER commit real key.properties or *.jks)
+storeFile=upload-keystore.jks
+storePassword=replace_with_keystore_password
+keyAlias=mywardrobe
+keyPassword=replace_with_key_password

@@ -106,20 +106,41 @@ jobs:
       - name: Run Flutter unit, widget, migration & performance tests
         working-directory: apps/mobile
         run: flutter test --reporter expanded
+      - name: Configure Android release keystore from GitHub Secrets (if present)
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set +x
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > apps/mobile/android/upload-keystore.jks
+            printf 'storeFile=upload-keystore.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD" \
+              > apps/mobile/android/key.properties
+            echo "Configured persistent Android release keystore from GitHub Secrets."
+          else
+            echo "Android release keystore secrets not set; using debug signing fallback for CI verification."
+          fi
       - name: Build Android development APK
         working-directory: apps/mobile
         run: flutter build apk --debug --flavor dev --dart-define=APP_ENV=development
       - name: Build Android release APK & App Bundle (prod flavor)
         working-directory: apps/mobile
         run: |
-          flutter build apk --release --flavor prod --dart-define=APP_ENV=production
-          flutter build appbundle --release --flavor prod --dart-define=APP_ENV=production
+          flutter build apk --release --flavor prod --dart-define=APP_ENV=production --dart-define=ENABLE_IN_APP_UPDATER=true
+          flutter build appbundle --release --flavor prod --dart-define=APP_ENV=production --dart-define=ENABLE_IN_APP_UPDATER=false
       - name: Verify Android build outputs
         working-directory: apps/mobile
         run: |
           ls -lh build/app/outputs/flutter-apk/app-dev-debug.apk
           ls -lh build/app/outputs/flutter-apk/app-prod-release.apk
           ls -lh build/app/outputs/bundle/prodRelease/app-prod-release.aab
+      - name: Clean up decoded Android keystore
+        if: always()
+        run: rm -f apps/mobile/android/upload-keystore.jks apps/mobile/android/key.properties
       - name: Upload Android Release APK artifact
         uses: actions/upload-artifact@v4
         with:

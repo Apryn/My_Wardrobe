@@ -1,0 +1,131 @@
+name: Release Android APK (In-App Direct Update)
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Semantic version name (e.g. 0.2.0)'
+        required: true
+        type: string
+      version_code:
+        description: 'Monotonic Android versionCode integer (must exceed previous release, e.g. 2)'
+        required: true
+        type: string
+      release_notes:
+        description: 'Short changelog shown inside the app updater'
+        required: false
+        default: 'Pembaruan stabilitas, keamanan, dan peningkatan performa My Wardrobe.'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish-android-release:
+    name: Build Signed APK & Publish GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve release metadata
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VNAME="${{ github.event.inputs.version_name }}"
+            VCODE="${{ github.event.inputs.version_code }}"
+            TAG="v${VNAME}"
+            NOTES="${{ github.event.inputs.release_notes }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            VNAME="${TAG#v}"
+            VCODE="${GITHUB_RUN_NUMBER}"
+            NOTES="Rilis otomatis My Wardrobe ${TAG}."
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VNAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VCODE}" >> "$GITHUB_OUTPUT"
+          echo "notes=${NOTES}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Verify required Android signing secrets
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set +x
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "::error::Missing ANDROID_KEYSTORE_* GitHub Secrets. Refusing to publish an ephemerally signed APK."
+            exit 1
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > apps/mobile/android/upload-keystore.jks
+          printf 'storeFile=upload-keystore.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD" \
+            > apps/mobile/android/key.properties
+          echo "Persistent Android release keystore configured."
+
+      - name: Install dependencies & verify Flutter gates
+        working-directory: apps/mobile
+        run: |
+          flutter pub get
+          dart format --output=none --set-exit-if-changed lib test
+          flutter analyze --fatal-infos
+          flutter test
+
+      - name: Build signed release APK (direct update) & AAB (Play Store)
+        working-directory: apps/mobile
+        run: |
+          flutter build apk --release --flavor prod \
+            --build-name="${{ steps.meta.outputs.version_name }}" \
+            --build-number="${{ steps.meta.outputs.version_code }}" \
+            --dart-define=APP_ENV=production \
+            --dart-define=ENABLE_IN_APP_UPDATER=true
+          flutter build appbundle --release --flavor prod \
+            --build-name="${{ steps.meta.outputs.version_name }}" \
+            --build-number="${{ steps.meta.outputs.version_code }}" \
+            --dart-define=APP_ENV=production \
+            --dart-define=ENABLE_IN_APP_UPDATER=false
+
+      - name: Compute APK SHA-256 checksum
+        id: hash
+        working-directory: apps/mobile
+        run: |
+          APK_PATH="build/app/outputs/flutter-apk/app-prod-release.apk"
+          SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          echo "${SHA256}  app-prod-release.apk" > build/app/outputs/flutter-apk/app-prod-release.apk.sha256
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+          echo "APK SHA-256: ${SHA256}"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BODY="${{ steps.meta.outputs.notes }}
+
+          Build: ${{ steps.meta.outputs.version_code }}
+          SHA256: ${{ steps.hash.outputs.sha256 }}"
+          gh release create "${{ steps.meta.outputs.tag }}" \
+            apps/mobile/build/app/outputs/flutter-apk/app-prod-release.apk \
+            apps/mobile/build/app/outputs/flutter-apk/app-prod-release.apk.sha256 \
+            apps/mobile/build/app/outputs/bundle/prodRelease/app-prod-release.aab \
+            --title "My Wardrobe ${{ steps.meta.outputs.tag }}" \
+            --notes "$BODY"
+
+      - name: Clean up decoded Android keystore
+        if: always()
+        run: rm -f apps/mobile/android/upload-keystore.jks apps/mobile/android/key.properties
