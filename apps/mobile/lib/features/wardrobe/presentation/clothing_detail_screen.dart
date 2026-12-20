@@ -90,61 +90,66 @@ class ClothingDetailScreen extends ConsumerWidget {
                     itemBuilder: (context, index) {
                       final media = photos[index];
                       final file = File(media.localPath);
-                      return GestureDetector(
-                        onTap: () => PhotoLightboxViewer.open(
-                          context,
-                          imagePaths: photoPaths,
-                          initialIndex: index,
-                          title: item.name,
-                        ),
-                        child: ClipRRect(
-                          borderRadius: AppRadius.lgAll,
-                          child: Stack(
-                            children: [
-                              Container(
-                                width: photos.length == 1 ? 320 : 220,
-                                height: 240,
-                                color: AppColors.surfaceElevated,
-                                child: file.existsSync()
-                                    ? Image.file(file, fit: BoxFit.cover)
-                                    : const Center(
-                                        child: Icon(
-                                          Icons.checkroom_rounded,
-                                          size: 48,
-                                          color: AppColors.textTertiary,
+                      return Semantics(
+                        button: true,
+                        label:
+                            'Buka foto ${index + 1} dari ${photos.length} untuk ${item.name}',
+                        child: GestureDetector(
+                          onTap: () => PhotoLightboxViewer.open(
+                            context,
+                            imagePaths: photoPaths,
+                            initialIndex: index,
+                            title: item.name,
+                          ),
+                          child: ClipRRect(
+                            borderRadius: AppRadius.lgAll,
+                            child: Stack(
+                              children: [
+                                Container(
+                                  width: photos.length == 1 ? 320 : 220,
+                                  height: 240,
+                                  color: AppColors.surfaceElevated,
+                                  child: file.existsSync()
+                                      ? Image.file(file, fit: BoxFit.cover)
+                                      : const Center(
+                                          child: Icon(
+                                            Icons.checkroom_rounded,
+                                            size: 48,
+                                            color: AppColors.textTertiary,
+                                          ),
                                         ),
-                                      ),
-                              ),
-                              Positioned(
-                                right: AppSpacing.xs,
-                                bottom: AppSpacing.xs,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 4,
-                                  ),
-                                  decoration: const BoxDecoration(
-                                    color: Color(0xAA0E0E10),
-                                    borderRadius: AppRadius.smAll,
-                                  ),
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.zoom_in_rounded,
-                                        size: 14,
-                                        color: AppColors.textPrimary,
-                                      ),
-                                      SizedBox(width: 4),
-                                      Text(
-                                        'Zoom',
-                                        style: AppTypography.caption,
-                                      ),
-                                    ],
+                                ),
+                                Positioned(
+                                  right: AppSpacing.xs,
+                                  bottom: AppSpacing.xs,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 4,
+                                    ),
+                                    decoration: const BoxDecoration(
+                                      color: AppColors.scrim,
+                                      borderRadius: AppRadius.smAll,
+                                    ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.zoom_in_rounded,
+                                          size: 14,
+                                          color: AppColors.textPrimary,
+                                        ),
+                                        SizedBox(width: 4),
+                                        Text(
+                                          'Zoom',
+                                          style: AppTypography.caption,
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       );

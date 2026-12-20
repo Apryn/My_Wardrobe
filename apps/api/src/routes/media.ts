@@ -9,11 +9,13 @@ import type { AuthMiddleware } from '../auth/middleware.js';
 import { AppError } from '../errors/app-error.js';
 import type { MediaRepository } from '../media/media-repository.js';
 import type { CloudObjectStorage } from '../media/storage-service.js';
+import type { WardrobeService } from '../wardrobe/wardrobe-service.js';
 
 export interface MediaRouteDeps {
   storage: CloudObjectStorage;
   mediaRepository: MediaRepository;
   authMiddleware: AuthMiddleware;
+  wardrobeService?: WardrobeService;
 }
 
 const MediaIdParamsSchema = z.object({
@@ -35,6 +37,10 @@ export async function registerMediaRoutes(
       const existing = await deps.mediaRepository.findById(parsed.mediaId);
       if (existing && existing.userId !== userId) {
         throw AppError.forbidden('Media identifier belongs to another user');
+      }
+
+      if (parsed.itemId && deps.wardrobeService) {
+        await deps.wardrobeService.getOwnedItem(userId, parsed.itemId);
       }
 
       const signed = await deps.storage.createSignedUpload(userId, parsed);

@@ -142,7 +142,7 @@ class _AiStylistScreenState extends ConsumerState<AiStylistScreen> {
                 const SizedBox(height: AppSpacing.md),
                 AppButton(
                   label: 'Dapatkan Rekomendasi',
-                  icon: Icons.auto_awesome_rounded,
+                  icon: Icons.style_outlined,
                   expand: true,
                   isLoading: _isLoading,
                   onPressed: _recommend,

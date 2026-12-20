@@ -31,6 +31,7 @@ export interface AuthRepository {
   softDeleteUser(userId: string): Promise<void>;
   createSession(record: StoredSessionRecord): Promise<void>;
   findActiveSessionByRefreshHash(refreshTokenHash: string): Promise<StoredSessionRecord | null>;
+  consumeActiveSessionByRefreshHash(refreshTokenHash: string): Promise<StoredSessionRecord | null>;
   isSessionActive(sessionId: string): Promise<boolean>;
   listActiveSessionsForUser(userId: string): Promise<StoredSessionRecord[]>;
   revokeSessionByRefreshHash(refreshTokenHash: string): Promise<void>;
@@ -115,6 +116,17 @@ export class InMemoryAuthRepository implements AuthRepository {
     if (!rec || rec.revokedAt !== null || rec.expiresAt.getTime() <= Date.now()) {
       return null;
     }
+    return rec;
+  }
+
+  async consumeActiveSessionByRefreshHash(
+    refreshTokenHash: string,
+  ): Promise<StoredSessionRecord | null> {
+    const rec = this.sessionsByHash.get(refreshTokenHash);
+    if (!rec || rec.revokedAt !== null || rec.expiresAt.getTime() <= Date.now()) {
+      return null;
+    }
+    rec.revokedAt = new Date();
     return rec;
   }
 
@@ -269,7 +281,7 @@ export class SessionService {
 
   async refreshSession(refreshToken: string): Promise<AuthSessionResponse> {
     const hash = hashRefreshToken(refreshToken);
-    const existing = await this.repository.findActiveSessionByRefreshHash(hash);
+    const existing = await this.repository.consumeActiveSessionByRefreshHash(hash);
     if (!existing) {
       throw AppError.unauthorized('Invalid or expired refresh token');
     }
@@ -279,7 +291,6 @@ export class SessionService {
       throw AppError.unauthorized('Account no longer exists');
     }
 
-    await this.repository.revokeSessionByRefreshHash(hash);
     return this.createSessionForUser(user, {
       deviceId: existing.deviceId ?? undefined,
       platform: existing.platform ?? undefined,

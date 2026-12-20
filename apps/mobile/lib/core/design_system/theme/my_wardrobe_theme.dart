@@ -13,7 +13,7 @@ abstract final class MyWardrobeTheme {
       );
 
   static ThemeData get amoled => _buildTheme(
-        background: const Color(0xFF000000),
+        background: AppColors.pureBlack,
         surface: const Color(0xFF0A0A0C),
         surfaceElevated: const Color(0xFF141418),
         border: const Color(0xFF222228),
@@ -75,13 +75,13 @@ abstract final class MyWardrobeTheme {
           horizontal: AppSpacing.md,
           vertical: AppSpacing.md,
         ),
-        border: OutlineInputBorder(
+        border: const OutlineInputBorder(
           borderRadius: AppRadius.mdAll,
-          borderSide: BorderSide(color: border),
+          borderSide: BorderSide(color: AppColors.inputBorder),
         ),
-        enabledBorder: OutlineInputBorder(
+        enabledBorder: const OutlineInputBorder(
           borderRadius: AppRadius.mdAll,
-          borderSide: BorderSide(color: border),
+          borderSide: BorderSide(color: AppColors.inputBorder),
         ),
         focusedBorder: const OutlineInputBorder(
           borderRadius: AppRadius.mdAll,

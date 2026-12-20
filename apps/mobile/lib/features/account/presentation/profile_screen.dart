@@ -55,71 +55,138 @@ class ProfileScreen extends ConsumerWidget {
     final nameCtrl = TextEditingController(text: currentName);
     String? avatarPath = currentAvatarPath;
 
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => AlertDialog(
+    try {
+      final saved = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setModalState) => AlertDialog(
+            backgroundColor: AppColors.surfaceElevated,
+            title: const Text('Edit Profil'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircleAvatar(
+                  radius: 36,
+                  backgroundColor: AppColors.surface,
+                  backgroundImage:
+                      avatarPath != null && File(avatarPath!).existsSync()
+                          ? FileImage(File(avatarPath!))
+                          : null,
+                  child: avatarPath == null || !File(avatarPath!).existsSync()
+                      ? const Icon(
+                          Icons.person_outline_rounded,
+                          size: 32,
+                          color: AppColors.textSecondary,
+                        )
+                      : null,
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                Wrap(
+                  spacing: AppSpacing.xs,
+                  children: [
+                    TextButton.icon(
+                      onPressed: () async {
+                        final stored = await ref
+                            .read(localMediaManagerProvider)
+                            .pickAndStore(
+                              source: MediaPickSource.gallery,
+                              cropAspectRatio: 1.0,
+                            );
+                        if (stored != null) {
+                          setModalState(() => avatarPath = stored.localPath);
+                        }
+                      },
+                      icon: const Icon(Icons.photo_library_outlined, size: 16),
+                      label: const Text('Galeri'),
+                    ),
+                    TextButton.icon(
+                      onPressed: () async {
+                        final stored = await ref
+                            .read(localMediaManagerProvider)
+                            .pickAndStore(
+                              source: MediaPickSource.camera,
+                              cropAspectRatio: 1.0,
+                            );
+                        if (stored != null) {
+                          setModalState(() => avatarPath = stored.localPath);
+                        }
+                      },
+                      icon: const Icon(Icons.camera_alt_outlined, size: 16),
+                      label: const Text('Kamera'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                AppTextField(
+                  controller: nameCtrl,
+                  label: 'Nama Tampilan',
+                  hintText: 'Contoh: Apryn',
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Batal'),
+              ),
+              TextButton(
+                onPressed: () {
+                  if (nameCtrl.text.trim().isNotEmpty) {
+                    Navigator.of(ctx).pop(true);
+                  }
+                },
+                child: const Text('Simpan'),
+              ),
+            ],
+          ),
+        ),
+      );
+
+      if (saved == true) {
+        final isOnline = await ref.read(connectivityServiceProvider).isOnline();
+        final env = ref.read(appEnvironmentProvider);
+        await ref.read(accountRepositoryProvider).saveLocalProfile(
+              displayName: nameCtrl.text.trim(),
+              avatarLocalPath: avatarPath,
+              apiBaseUrl: env.apiBaseUrl,
+              isOnline: isOnline,
+            );
+        _refresh(ref);
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Profil berhasil diperbarui.')),
+          );
+        }
+      }
+    } finally {
+      nameCtrl.dispose();
+    }
+  }
+
+  Future<void> _confirmDeleteAccount(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final phraseCtrl = TextEditingController();
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
           backgroundColor: AppColors.surfaceElevated,
-          title: const Text('Edit Profil'),
+          title: const Text('Hapus Akun & Seluruh Data?'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CircleAvatar(
-                radius: 36,
-                backgroundColor: AppColors.surface,
-                backgroundImage:
-                    avatarPath != null && File(avatarPath!).existsSync()
-                        ? FileImage(File(avatarPath!))
-                        : null,
-                child: avatarPath == null || !File(avatarPath!).existsSync()
-                    ? const Icon(
-                        Icons.person_outline_rounded,
-                        size: 32,
-                        color: AppColors.textSecondary,
-                      )
-                    : null,
+              const Text(
+                'Tindakan ini menghapus seluruh pakaian, outfit, packing list, foto lokal privat, data server (jika online), dan mencabut semua sesi aktif. Ketik DELETE MY ACCOUNT untuk konfirmasi.',
+                style: AppTypography.bodySecondary,
               ),
-              const SizedBox(height: AppSpacing.sm),
-              Wrap(
-                spacing: AppSpacing.xs,
-                children: [
-                  TextButton.icon(
-                    onPressed: () async {
-                      final stored = await ref
-                          .read(localMediaManagerProvider)
-                          .pickAndStore(
-                            source: MediaPickSource.gallery,
-                            cropAspectRatio: 1.0,
-                          );
-                      if (stored != null) {
-                        setModalState(() => avatarPath = stored.localPath);
-                      }
-                    },
-                    icon: const Icon(Icons.photo_library_outlined, size: 16),
-                    label: const Text('Galeri'),
-                  ),
-                  TextButton.icon(
-                    onPressed: () async {
-                      final stored = await ref
-                          .read(localMediaManagerProvider)
-                          .pickAndStore(
-                            source: MediaPickSource.camera,
-                            cropAspectRatio: 1.0,
-                          );
-                      if (stored != null) {
-                        setModalState(() => avatarPath = stored.localPath);
-                      }
-                    },
-                    icon: const Icon(Icons.camera_alt_outlined, size: 16),
-                    label: const Text('Kamera'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.sm),
+              const SizedBox(height: AppSpacing.md),
               AppTextField(
-                controller: nameCtrl,
-                label: 'Nama Tampilan',
-                hintText: 'Contoh: Apryn',
+                controller: phraseCtrl,
+                label: 'Konfirmasi',
+                hintText: 'DELETE MY ACCOUNT',
               ),
             ],
           ),
@@ -130,100 +197,41 @@ class ProfileScreen extends ConsumerWidget {
             ),
             TextButton(
               onPressed: () {
-                if (nameCtrl.text.trim().isNotEmpty) {
+                if (phraseCtrl.text.trim() == 'DELETE MY ACCOUNT') {
                   Navigator.of(ctx).pop(true);
                 }
               },
-              child: const Text('Simpan'),
+              child: const Text('Hapus Permanen'),
             ),
           ],
         ),
-      ),
-    );
+      );
 
-    if (saved == true) {
-      final isOnline = await ref.read(connectivityServiceProvider).isOnline();
-      final env = ref.read(appEnvironmentProvider);
-      await ref.read(accountRepositoryProvider).saveLocalProfile(
-            displayName: nameCtrl.text.trim(),
-            avatarLocalPath: avatarPath,
-            apiBaseUrl: env.apiBaseUrl,
-            isOnline: isOnline,
+      if (confirmed == true) {
+        final isOnline = await ref.read(connectivityServiceProvider).isOnline();
+        final env = ref.read(appEnvironmentProvider);
+        final remoteDeleted = await ref
+            .read(accountRepositoryProvider)
+            .deleteAccountWithBackendSync(
+              apiBaseUrl: env.apiBaseUrl,
+              isOnline: isOnline,
+            );
+        await ref.read(authControllerProvider.notifier).signOut();
+        _refresh(ref);
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                remoteDeleted
+                    ? 'Seluruh data akun di server & perangkat telah dihapus.'
+                    : 'Seluruh data lokal dan sesi akun telah dihapus.',
+              ),
+            ),
           );
-      _refresh(ref);
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Profil berhasil diperbarui.')),
-        );
+        }
       }
-    }
-  }
-
-  Future<void> _confirmDeleteAccount(
-    BuildContext context,
-    WidgetRef ref,
-  ) async {
-    final phraseCtrl = TextEditingController();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surfaceElevated,
-        title: const Text('Hapus Akun & Seluruh Data?'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Tindakan ini menghapus seluruh pakaian, outfit, packing list, foto lokal privat, data server (jika online), dan mencabut semua sesi aktif. Ketik DELETE MY ACCOUNT untuk konfirmasi.',
-              style: AppTypography.bodySecondary,
-            ),
-            const SizedBox(height: AppSpacing.md),
-            AppTextField(
-              controller: phraseCtrl,
-              label: 'Konfirmasi',
-              hintText: 'DELETE MY ACCOUNT',
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Batal'),
-          ),
-          TextButton(
-            onPressed: () {
-              if (phraseCtrl.text.trim() == 'DELETE MY ACCOUNT') {
-                Navigator.of(ctx).pop(true);
-              }
-            },
-            child: const Text('Hapus Permanen'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed == true) {
-      final isOnline = await ref.read(connectivityServiceProvider).isOnline();
-      final env = ref.read(appEnvironmentProvider);
-      final remoteDeleted = await ref
-          .read(accountRepositoryProvider)
-          .deleteAccountWithBackendSync(
-            apiBaseUrl: env.apiBaseUrl,
-            isOnline: isOnline,
-          );
-      await ref.read(authControllerProvider.notifier).signOut();
-      _refresh(ref);
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              remoteDeleted
-                  ? 'Seluruh data akun di server & perangkat telah dihapus.'
-                  : 'Seluruh data lokal dan sesi akun telah dihapus.',
-            ),
-          ),
-        );
-      }
+    } finally {
+      phraseCtrl.dispose();
     }
   }
 

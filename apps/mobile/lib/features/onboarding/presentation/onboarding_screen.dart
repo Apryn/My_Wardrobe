@@ -25,7 +25,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     (
       Icons.checkroom_rounded,
       'Arsip Lemari Offline-First',
-      'Catat seluruh pakaian di Mess dan Rumah lengkap dengan foto, kategori, warna, dan status — tetap cepat tanpa internet.',
+      'Catat seluruh pakaian di Mess dan Rumah lengkap dengan foto, kategori, warna, dan status. Tetap cepat tanpa internet.',
     ),
     (
       Icons.swap_horiz_rounded,
@@ -33,7 +33,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       'Buat daftar packing perjalanan dan pindahkan pakaian antar Mess dan Rumah dengan riwayat lokasi yang selalu konsisten.',
     ),
     (
-      Icons.auto_awesome_rounded,
+      Icons.style_outlined,
       'AI Stylist & Avatar 3D Privat',
       'Rekomendasi outfit Gemini selalu berdasar koleksi nyata Anda, dengan kontrol privasi penuh dan persetujuan eksplisit.',
     ),

@@ -11,6 +11,9 @@ export interface OutfitRouteDeps {
 }
 
 const IdParamSchema = z.object({ id: z.string().uuid() });
+const ListOutfitsQuerySchema = z.object({
+  favorite: z.enum(['true', 'false', '1', '0']).optional(),
+});
 
 export async function registerOutfitRoutes(
   app: FastifyInstance,
@@ -21,7 +24,7 @@ export async function registerOutfitRoutes(
   app.get('/v1/outfits', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
-    const query = request.query as Record<string, unknown>;
+    const query = ListOutfitsQuerySchema.parse(request.query ?? {});
     const favoriteOnly = query.favorite === 'true' || query.favorite === '1';
     return reply
       .status(200)

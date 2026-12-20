@@ -202,6 +202,9 @@ export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
     },
     options.geminiAdapter,
     aiRepository,
+    (details) => {
+      app.log.warn(details, 'Gemini request failed; using deterministic wardrobe fallback');
+    },
   );
 
   await registerHealthRoutes(app, {
@@ -221,6 +224,7 @@ export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
     storage,
     mediaRepository,
     authMiddleware,
+    wardrobeService,
   });
 
   await registerSyncRoutes(app, {

@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import '../tokens/app_colors.dart';
 import '../tokens/app_elevation.dart';
 import '../tokens/app_radius.dart';
 import '../tokens/app_spacing.dart';
@@ -20,16 +19,17 @@ class AppCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final content = Padding(
       padding: padding,
       child: child,
     );
 
     final material = Material(
-      color: elevated ? AppColors.surfaceElevated : AppColors.surface,
-      shape: const RoundedRectangleBorder(
+      color: elevated ? scheme.secondary : scheme.surface,
+      shape: RoundedRectangleBorder(
         borderRadius: AppRadius.lgAll,
-        side: BorderSide(color: AppColors.border),
+        side: BorderSide(color: scheme.outline),
       ),
       clipBehavior: Clip.antiAlias,
       child: onTap == null

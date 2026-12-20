@@ -62,9 +62,9 @@ class _PhotoLightboxViewerState extends State<PhotoLightboxViewer> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF000000),
+      backgroundColor: AppColors.pureBlack,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF000000),
+        backgroundColor: AppColors.pureBlack,
         title: Text(
           widget.title != null
               ? '${widget.title} (${_currentIndex + 1}/${widget.imagePaths.length})'

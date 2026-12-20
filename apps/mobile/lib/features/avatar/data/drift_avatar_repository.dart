@@ -40,7 +40,7 @@ class AvatarProfileEntity {
   final bool animationEnabled;
 
   static const String visualEstimateDisclaimer =
-      'Tinggi dan berat badan hanya digunakan sebagai estimasi proporsi visual 3D — bukan pengukuran tubuh atau jaminan kecocokan ukuran pakaian.';
+      'Tinggi dan berat badan hanya digunakan sebagai estimasi proporsi visual 3D, bukan pengukuran tubuh atau jaminan kecocokan ukuran pakaian.';
 }
 
 class DriftAvatarRepository {

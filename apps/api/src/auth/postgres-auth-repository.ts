@@ -52,6 +52,7 @@ export class PostgresAuthRepository implements AuthRepository {
          email_verified = EXCLUDED.email_verified,
          display_name = EXCLUDED.display_name,
          avatar_url = EXCLUDED.avatar_url,
+         deleted_at = NULL,
          updated_at = NOW()
        RETURNING id, google_subject, email, email_verified, display_name, avatar_url, created_at, updated_at`,
       [
@@ -125,6 +126,29 @@ export class PostgresAuthRepository implements AuthRepository {
       `SELECT id, user_id, refresh_token_hash, device_id, platform, expires_at, revoked_at
        FROM user_sessions
        WHERE refresh_token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW()`,
+      [refreshTokenHash],
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      userId: row.user_id,
+      refreshTokenHash: row.refresh_token_hash,
+      deviceId: row.device_id,
+      platform: row.platform,
+      expiresAt: new Date(row.expires_at),
+      revokedAt: row.revoked_at ? new Date(row.revoked_at) : null,
+    };
+  }
+
+  async consumeActiveSessionByRefreshHash(
+    refreshTokenHash: string,
+  ): Promise<StoredSessionRecord | null> {
+    const res = await this.db.query<SessionRow>(
+      `UPDATE user_sessions
+       SET revoked_at = NOW()
+       WHERE refresh_token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW()
+       RETURNING id, user_id, refresh_token_hash, device_id, platform, expires_at, revoked_at`,
       [refreshTokenHash],
     );
     const row = res.rows[0];

@@ -110,7 +110,7 @@ class HomeDashboardScreen extends ConsumerWidget {
                   child: _QuickFeatureCard(
                     title: 'AI Stylist',
                     subtitle: 'Rekomendasi Gemini',
-                    icon: Icons.auto_awesome_rounded,
+                    icon: Icons.style_outlined,
                     onTap: () => context.push(AppRoutes.aiStylist),
                   ),
                 ),

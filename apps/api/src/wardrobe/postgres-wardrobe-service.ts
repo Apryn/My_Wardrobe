@@ -231,10 +231,14 @@ export class PostgresWardrobeService implements WardrobeService {
     const list = this.activities.get(userId) ?? [];
     list.unshift({ type, summary, timestamp: new Date().toISOString() });
     if (list.length > 50) list.length = 50;
+    this.activities.delete(userId);
     this.activities.set(userId, list);
+    if (this.activities.size > 200) {
+      const oldestKey = this.activities.keys().next().value;
+      if (oldestKey) this.activities.delete(oldestKey);
+    }
   }
 
-  // --- Locations ---
   async listLocations(userId: string): Promise<LocationEntity[]> {
     await this.ensureSeeded(userId);
     const res = await this.db.query<LocationRow>(
@@ -322,7 +326,6 @@ export class PostgresWardrobeService implements WardrobeService {
     this.recordActivity(userId, 'location', `Lokasi dihapus: ${existing.name}`);
   }
 
-  // --- Categories ---
   async listCategories(userId: string): Promise<CategoryEntity[]> {
     await this.ensureSeeded(userId);
     const res = await this.db.query<CategoryRow>(
@@ -404,7 +407,6 @@ export class PostgresWardrobeService implements WardrobeService {
     });
   }
 
-  // --- Colors ---
   async listColors(userId: string): Promise<ColorEntity[]> {
     await this.ensureSeeded(userId);
     const res = await this.db.query<ColorRow>(
@@ -474,7 +476,6 @@ export class PostgresWardrobeService implements WardrobeService {
     });
   }
 
-  // --- Clothing Items ---
   private async validateReferences(userId: string, input: ClothingItemInput): Promise<void> {
     if (input.categoryId) await this.getOwnedCategory(userId, input.categoryId);
     if (input.locationId) await this.getOwnedLocation(userId, input.locationId);
@@ -505,6 +506,13 @@ export class PostgresWardrobeService implements WardrobeService {
       params.push(query.status);
       conditions.push(`status = $${params.length}`);
     }
+    if (query?.search) {
+      params.push(`%${query.search.toLowerCase()}%`);
+      const p = `$${params.length}`;
+      conditions.push(
+        `(LOWER(name) LIKE ${p} OR LOWER(COALESCE(brand, '')) LIKE ${p} OR LOWER(COALESCE(notes, '')) LIKE ${p})`,
+      );
+    }
 
     const orderBy =
       query?.sort === 'alphabetical'
@@ -522,17 +530,7 @@ export class PostgresWardrobeService implements WardrobeService {
       params,
     );
 
-    let items = res.rows.map(mapItem);
-    if (query?.search) {
-      const needle = query.search.toLowerCase();
-      items = items.filter(
-        (i) =>
-          i.name.toLowerCase().includes(needle) ||
-          (i.brand?.toLowerCase().includes(needle) ?? false) ||
-          (i.notes?.toLowerCase().includes(needle) ?? false),
-      );
-    }
-    return items;
+    return res.rows.map(mapItem);
   }
 
   async getOwnedItem(userId: string, id: string): Promise<ClothingItemEntity> {

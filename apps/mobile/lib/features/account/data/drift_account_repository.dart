@@ -81,7 +81,7 @@ class DriftAccountRepository {
   static const _localProfileId = 'local-profile';
 
   static const String privacyPolicyText = '''
-My Wardrobe — Kebijakan Privasi (v1.0.0)
+My Wardrobe: Kebijakan Privasi (v1.0.0)
 
 1. Data yang Disimpan: Inventaris pakaian, lokasi penyimpanan (Mess/Rumah/kustom), kategori, warna, outfit, daftar packing, riwayat perpindahan, dan foto pakaian lokal.
 2. Penyimpanan & Keamanan: Data disimpan offline di SQLite perangkat dan disinkronkan menggunakan HTTPS + JWT ke server privat saat Anda masuk dengan Google. Kredensial sesi disimpan di Android Keystore / iOS Keychain (tidak pernah di SharedPreferences).
@@ -91,7 +91,7 @@ My Wardrobe — Kebijakan Privasi (v1.0.0)
 ''';
 
   static const String termsOfServiceText = '''
-My Wardrobe — Syarat & Ketentuan (v1.0.0)
+My Wardrobe: Syarat & Ketentuan (v1.0.0)
 
 1. Layanan: My Wardrobe adalah aplikasi manajemen lemari pribadi offline-first.
 2. Rekomendasi AI: Saran AI Stylist bersifat informatif dan terbatas pada data lemari yang Anda catat.

@@ -30,7 +30,6 @@ export async function registerWardrobeRoutes(
     return reply.status(200).send(await deps.wardrobeService.getDashboard(userId));
   });
 
-  // --- Locations ---
   app.get('/v1/wardrobe/locations', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
@@ -64,7 +63,6 @@ export async function registerWardrobeRoutes(
     return reply.status(204).send();
   });
 
-  // --- Categories ---
   app.get('/v1/wardrobe/categories', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
@@ -100,7 +98,6 @@ export async function registerWardrobeRoutes(
     return reply.status(204).send();
   });
 
-  // --- Colors ---
   app.get('/v1/wardrobe/colors', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
@@ -128,7 +125,6 @@ export async function registerWardrobeRoutes(
     return reply.status(204).send();
   });
 
-  // --- Clothing Items ---
   app.get('/v1/wardrobe/items', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();

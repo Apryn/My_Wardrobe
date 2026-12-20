@@ -134,6 +134,7 @@ export class GeminiStylistService {
     }>,
     adapter?: GeminiClientAdapter | null,
     repository?: AiStylistRepository,
+    private readonly onFallbackWarning?: (details: { endpoint: string; reason: string }) => void,
   ) {
     this.repository = repository ?? new InMemoryAiStylistRepository();
     if (adapter !== undefined) {
@@ -466,8 +467,11 @@ export class GeminiStylistService {
           suggestions: cleaned,
           usage: await this.getDailyUsage(params.userId),
         };
-      } catch {
-        // Fall through to deterministic grounded fallback
+      } catch (err) {
+        this.onFallbackWarning?.({
+          endpoint: params.endpoint,
+          reason: err instanceof Error ? err.name : 'unknown_error',
+        });
       }
     }
 

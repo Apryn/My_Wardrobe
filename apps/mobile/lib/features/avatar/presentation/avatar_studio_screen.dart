@@ -137,33 +137,38 @@ class _AvatarStudioScreenState extends ConsumerState<AvatarStudioScreen>
                 elevated: true,
                 child: Column(
                   children: [
-                    GestureDetector(
-                      onHorizontalDragUpdate: (details) {
-                        setState(() {
-                          _rotationYaw += details.delta.dx * 0.015;
-                        });
-                      },
-                      child: SizedBox(
-                        height: 240,
-                        width: double.infinity,
-                        child: AnimatedBuilder(
-                          animation: _idleCtrl,
-                          builder: (_, __) {
-                            final bob = avatar.animationEnabled
-                                ? math.sin(_idleCtrl.value * math.pi * 2) * 3.0
-                                : 0.0;
-                            return CustomPaint(
-                              painter: _Minimal3DAvatarPainter(
-                                yaw: _rotationYaw,
-                                verticalOffset: bob,
-                                skinColor: parseHexColor(avatar.skinToneHex),
-                                outfitColor: parseHexColor(_previewOutfitHex),
-                                heightScale: avatar.heightCm / 170.0,
-                                widthScale:
-                                    (avatar.weightKg / 65.0).clamp(0.75, 1.35),
-                              ),
-                            );
-                          },
+                    Semantics(
+                      label: 'Pratinjau Avatar 3D',
+                      hint: 'Geser horizontal untuk memutar avatar 360 derajat',
+                      child: GestureDetector(
+                        onHorizontalDragUpdate: (details) {
+                          setState(() {
+                            _rotationYaw += details.delta.dx * 0.015;
+                          });
+                        },
+                        child: SizedBox(
+                          height: 240,
+                          width: double.infinity,
+                          child: AnimatedBuilder(
+                            animation: _idleCtrl,
+                            builder: (_, __) {
+                              final bob = avatar.animationEnabled
+                                  ? math.sin(_idleCtrl.value * math.pi * 2) *
+                                      3.0
+                                  : 0.0;
+                              return CustomPaint(
+                                painter: _Minimal3DAvatarPainter(
+                                  yaw: _rotationYaw,
+                                  verticalOffset: bob,
+                                  skinColor: parseHexColor(avatar.skinToneHex),
+                                  outfitColor: parseHexColor(_previewOutfitHex),
+                                  heightScale: avatar.heightCm / 170.0,
+                                  widthScale: (avatar.weightKg / 65.0)
+                                      .clamp(0.75, 1.35),
+                                ),
+                              );
+                            },
+                          ),
                         ),
                       ),
                     ),

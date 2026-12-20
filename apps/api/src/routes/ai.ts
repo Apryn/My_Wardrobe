@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
 import { AiChatRequestSchema, AiRecommendationRequestSchema } from '@my-wardrobe/api-contracts';
 import type { AuthMiddleware } from '../auth/middleware.js';
 import { AppError } from '../errors/app-error.js';
@@ -8,6 +9,10 @@ export interface AiRouteDeps {
   stylistService: GeminiStylistService;
   authMiddleware: AuthMiddleware;
 }
+
+const ChatHistoryQuerySchema = z.object({
+  sessionId: z.string().min(1).max(128).default('default'),
+});
 
 export async function registerAiRoutes(app: FastifyInstance, deps: AiRouteDeps): Promise<void> {
   const preHandler = [deps.authMiddleware.requireAuth];
@@ -31,8 +36,7 @@ export async function registerAiRoutes(app: FastifyInstance, deps: AiRouteDeps):
   app.get('/v1/ai/chat', { preHandler }, async (request, reply) => {
     const userId = request.authPrincipal?.userId;
     if (!userId) throw AppError.unauthorized();
-    const query = request.query as Record<string, unknown>;
-    const sessionId = typeof query.sessionId === 'string' ? query.sessionId : 'default';
+    const { sessionId } = ChatHistoryQuerySchema.parse(request.query ?? {});
     return reply
       .status(200)
       .send({ messages: await deps.stylistService.listChatHistory(userId, sessionId) });
